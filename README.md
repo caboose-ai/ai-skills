@@ -26,7 +26,6 @@ claude plugin install pre-pr-review-loop@caboose-ai-skills
 claude plugin install go-htmx-feature@caboose-ai-skills
 claude plugin install phone-width-verify@caboose-ai-skills
 claude plugin install k3s-local-release@caboose-ai-skills
-claude plugin install op-secrets-flow@caboose-ai-skills
 ```
 
 Plugin skills are namespaced by plugin, so `repo-agent-guidance-generator` exposes `/repo-agent-guidance-generator:repo-agent-guidance-generator`.
@@ -82,23 +81,6 @@ npx skills add caboose-ai/ai-skills@repo-agent-guidance-generator -g
 ```
 
 See [repo-agent-guidance-generator/README.md](repo-agent-guidance-generator/README.md) for details.
-
-### Session Start Git Triage
-
-Inspects Git repository state when starting or resuming a session, summarizes
-what is going on, and identifies the safest next action.
-
-```bash
-claude plugin install session-start-git-triage@caboose-ai-skills
-```
-
-Standalone skill install:
-
-```bash
-npx skills add caboose-ai/ai-skills@session-start-git-triage -g
-```
-
-See [session-start-git-triage/README.md](session-start-git-triage/README.md) for details.
 
 ### Code Pattern Analysis
 
@@ -186,7 +168,6 @@ Release single-binary apps to a single-node k3s cluster through a node-local reg
 
 ```bash
 claude plugin install k3s-local-release@caboose-ai-skills
-claude plugin install op-secrets-flow@caboose-ai-skills
 ```
 
 Standalone skill install:
@@ -197,19 +178,44 @@ npx skills add caboose-ai/ai-skills@k3s-local-release -g
 
 See [k3s-local-release/README.md](k3s-local-release/README.md) for details.
 
+### 1Password Secrets Flow
+
+Move secrets from 1Password into commands, Kubernetes Secrets and systemd timers through the `op` CLI, using `.env.op` reference files and `op run`, without the agent ever reading a value. Covers the mistakes that silently create empty secrets.
+
+```bash
+claude plugin install op-secrets-flow@caboose-ai-skills
+```
+
+Standalone skill install:
+
+```bash
+npx skills add caboose-ai/ai-skills@op-secrets-flow -g
+```
+
+See [op-secrets-flow/README.md](op-secrets-flow/README.md) for details.
+
 ## Repository Layout
 
 - `.claude-plugin/marketplace.json`: Claude Code plugin marketplace catalog.
 - `maximum-effort-statusline/`: Claude Code status line skill.
 - `homelab-architecture-auditor/`: read-only caboose-ai.io homelab architecture consistency auditor.
 - `repo-agent-guidance-generator/`: read-only repository guidance generation skill.
-- `session-start-git-triage/`: Git session resume and dirty worktree triage skill.
 - `code-pattern-analysis/`: read-only repository code pattern and convention analyzer.
 - `session-start-git-triage/`: Git branch and dirty-work triage at session start or resume.
 - `pre-pr-review-loop/`: local review, Codex review, and PR handoff workflow.
 - `go-htmx-feature/`: feature workflow for stdlib Go + HTMX single-state-file apps.
 - `phone-width-verify/`: local run and phone-width screenshot verification.
 - `k3s-local-release/`: release workflow for k3s apps on a node-local registry.
+- `op-secrets-flow/`: 1Password `op` CLI flow for secrets the agent never sees.
+
+Each skill folder has a `SKILL.md`, a `README.md` and a `.claude-plugin/plugin.json`. Some also have `scripts/`, `references/`, `agents/` or `assets/`.
+
+## Adding a skill
+
+1. Create `<name>/SKILL.md` with `name` and `description` front matter, plus a `README.md`.
+2. Add `<name>/.claude-plugin/plugin.json`.
+3. Add the plugin to `.claude-plugin/marketplace.json` and a section and layout line to this README.
+4. Check it with `claude plugin marketplace add ./` and `claude plugin install <name>@caboose-ai-skills`.
 
 ## License
 
