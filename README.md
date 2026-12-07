@@ -26,6 +26,7 @@ claude plugin install pre-pr-review-loop@caboose-ai-skills
 claude plugin install go-htmx-feature@caboose-ai-skills
 claude plugin install phone-width-verify@caboose-ai-skills
 claude plugin install k3s-local-release@caboose-ai-skills
+claude plugin install op-secrets-flow@caboose-ai-skills
 ```
 
 Plugin skills are namespaced by plugin, so `repo-agent-guidance-generator` exposes `/repo-agent-guidance-generator:repo-agent-guidance-generator`.
@@ -215,7 +216,7 @@ Each skill folder has a `SKILL.md`, a `README.md` and a `.claude-plugin/plugin.j
 1. Create `<name>/SKILL.md` with `name` and `description` front matter, plus a `README.md`.
 2. Add `<name>/.claude-plugin/plugin.json`.
 3. Add the plugin to `.claude-plugin/marketplace.json` and a section and layout line to this README.
-4. Check it with `claude plugin marketplace add ./` and `claude plugin install <name>@caboose-ai-skills`.
+4. Check it with `claude plugin marketplace add ./` and `claude plugin install <name>@caboose-ai-skills`. If you already added the GitHub marketplace, remove it first with `claude plugin marketplace remove caboose-ai-skills`, since the local one has the same name.
 
 ## License
 
