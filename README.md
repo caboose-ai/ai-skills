@@ -27,6 +27,7 @@ claude plugin install go-htmx-feature@caboose-ai-skills
 claude plugin install phone-width-verify@caboose-ai-skills
 claude plugin install k3s-local-release@caboose-ai-skills
 claude plugin install op-secrets-flow@caboose-ai-skills
+claude plugin install llm-lanes@caboose-ai-skills
 ```
 
 Plugin skills are namespaced by plugin, so `repo-agent-guidance-generator` exposes `/repo-agent-guidance-generator:repo-agent-guidance-generator`.
@@ -195,6 +196,22 @@ npx skills add caboose-ai/ai-skills@op-secrets-flow -g
 
 See [op-secrets-flow/README.md](op-secrets-flow/README.md) for details.
 
+### LLM Lanes
+
+Hand cheap chores (summarise, classify, extract to JSON) to a cheaper model than the one the agent runs on, on a machine with a 9Router gateway and LM Studio. Names three lanes (your own model, the local GPU model, hosted combos), says which work belongs on which, and ships a `lanes` helper that checks both services, sizes a prompt against the loaded context, and refuses credentials and unconfirmed hosted sends.
+
+```bash
+claude plugin install llm-lanes@caboose-ai-skills
+```
+
+Standalone skill install:
+
+```bash
+npx skills add caboose-ai/ai-skills@llm-lanes -g
+```
+
+See [llm-lanes/README.md](llm-lanes/README.md) for details.
+
 ## Repository Layout
 
 - `.claude-plugin/marketplace.json`: Claude Code plugin marketplace catalog.
@@ -208,8 +225,9 @@ See [op-secrets-flow/README.md](op-secrets-flow/README.md) for details.
 - `phone-width-verify/`: local run and phone-width screenshot verification.
 - `k3s-local-release/`: release workflow for k3s apps on a node-local registry.
 - `op-secrets-flow/`: 1Password `op` CLI flow for secrets the agent never sees.
+- `llm-lanes/`: lanes for cheaper models behind 9Router and LM Studio, with the `lanes` helper and its tests.
 
-Each skill folder has a `SKILL.md`, a `README.md` and a `.claude-plugin/plugin.json`. Some also have `scripts/`, `references/`, `agents/` or `assets/`.
+Each skill folder has a `SKILL.md`, a `README.md` and a `.claude-plugin/plugin.json`. Some also have `scripts/`, `tests/`, `references/`, `agents/` or `assets/`.
 
 ## Adding a skill
 
