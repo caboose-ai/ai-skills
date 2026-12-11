@@ -181,6 +181,25 @@
         "systemd"
       ],
       "category": "devops"
+    },
+    {
+      "name": "llm-lanes",
+      "source": "./llm-lanes",
+      "description": "Hand cheap chores to a cheaper model on a 9Router and LM Studio machine: which work fits the local GPU model, hosted combos or your own model, with a helper that checks both services and sends one bounded prompt.",
+      "author": {
+        "name": "Caboose AI"
+      },
+      "homepage": "https://github.com/caboose-ai/ai-skills/tree/main/llm-lanes",
+      "repository": "https://github.com/caboose-ai/ai-skills",
+      "license": "MIT",
+      "keywords": [
+        "llm",
+        "9router",
+        "lm-studio",
+        "local-models",
+        "cost"
+      ],
+      "category": "devops"
     }
   ]
 }

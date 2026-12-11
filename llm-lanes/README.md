@@ -1,0 +1,46 @@
+# llm-lanes
+
+Claude Code skill for handing cheap chores (summarise, classify, extract to
+JSON, condense) to a cheaper model than the one the agent runs on, on a
+machine with a [9Router](https://www.npmjs.com/package/9router) gateway and
+[LM Studio](https://lmstudio.ai). It names three lanes (your own model, the
+local GPU model, hosted combos), says which work belongs on which, and ships
+a small helper.
+
+## The helper
+
+`scripts/lanes` needs bash, curl and jq (1.6 or newer).
+
+```bash
+scripts/lanes check
+scripts/lanes ask local --file notes.md "Summarise this in five bullet points."
+scripts/lanes ask fast --non-sensitive --file README.md "List every command in this file."
+```
+
+- `lanes check` reports the health of the gateway and of LM Studio and says
+  which lanes are ready. It sends no prompt.
+- `lanes ask <lane>` sends one prompt and prints the answer. It refuses,
+  before sending, a prompt that does not fit the lane, a hosted lane without
+  `--non-sensitive`, and text that looks like a credential.
+- The local lane only uses the model that is already loaded. The helper
+  never loads, unloads or configures a model.
+- The gateway key comes from `NINEROUTER_API_KEY` (or the file named by
+  `NINEROUTER_API_KEY_FILE`). It is never printed, never put on a command
+  line, and only sent over https or to this machine.
+
+Run `scripts/lanes help` for every option and environment variable.
+
+## Tests
+
+```bash
+tests/run-tests.sh
+```
+
+The tests talk to a stand-in server on `127.0.0.1` (`tests/mock_gateway.py`,
+python3 standard library). They use no real gateway, model or key.
+
+## Install
+
+```bash
+claude plugin install llm-lanes@caboose-ai-skills
+```

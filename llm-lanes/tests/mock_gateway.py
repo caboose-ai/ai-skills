@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Stand-in for the gateway and for LM Studio. Used by run-tests.sh only.
+
+Usage: mock_gateway.py PORTFILE LOGFILE
+
+Listens on 127.0.0.1 on a free port and writes the port number to PORTFILE.
+Every POST is appended to LOGFILE as one JSON line. The expected gateway key
+comes from the MOCK_KEY environment variable.
+
+A path prefix selects a scenario, so one server can play several states:
+
+  /api/v0/models          LM Studio with model m1 loaded (context 4096)
+  /none/api/v0/models     LM Studio with nothing loaded
+  /ghost/api/v0/models    LM Studio with a model the gateway does not list
+  /noctx/api/v0/models    LM Studio with a loaded model and no context size
+  /v1/models              gateway with combos fast, blitz and local
+  /nolanes/v1/models      gateway that lists no combos
+
+A marker word in the prompt selects the answer of POST /v1/chat/completions:
+MOCK_LENGTH, MOCK_EMPTY, MOCK_500, MOCK_NOTJSON, MOCK_PARTS, MOCK_SLOW,
+MOCK_BIGPROMPT. Anything else gets a normal answer.
+"""
+import json
+import os
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+KEY = os.environ.get("MOCK_KEY", "")
+LOGFILE = None
+
+
+def router_models(with_combos=True):
+    data = []
+    if with_combos:
+        data += [
+            {"id": "fast", "object": "model", "owned_by": "combo", "context_length": 128000},
+            {"id": "local", "object": "model", "owned_by": "combo", "context_length": 1000000},
+            {"id": "blitz", "object": "model", "owned_by": "combo", "context_length": 64000},
+        ]
+    data += [
+        {"id": "local/m1", "object": "model", "owned_by": "local", "context_length": 1000000},
+        {"id": "local/m2", "object": "model", "owned_by": "local", "context_length": 262144},
+        {"id": "oc/x-free", "object": "model", "owned_by": "oc", "context_length": 200000},
+    ]
+    return {"object": "list", "data": data}
+
+
+def lm_models(scenario):
+    m1 = {"id": "m1", "type": "llm", "state": "loaded", "quantization": "Q4_K_M",
+          "max_context_length": 32768, "loaded_context_length": 4096}
+    m2 = {"id": "m2", "type": "llm", "state": "not-loaded", "max_context_length": 40960}
+    emb = {"id": "embed", "type": "embeddings", "state": "loaded",
+           "max_context_length": 2048, "loaded_context_length": 2048}
+    if scenario == "none":
+        m1 = dict(m1, state="not-loaded")
+        del m1["loaded_context_length"]
+    elif scenario == "ghost":
+        m1 = dict(m1, id="m9")
+    elif scenario == "noctx":
+        del m1["loaded_context_length"]
+    return {"object": "list", "data": [emb, m1, m2]}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send_json(self, status, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_text(self, status, text):
+        body = text.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def scenario(self, suffix):
+        """Return the path prefix before suffix, or None when it does not match."""
+        if not self.path.endswith(suffix):
+            return None
+        return self.path[: -len(suffix)].strip("/")
+
+    def do_GET(self):
+        s = self.scenario("/v1/models")
+        if s is not None:
+            return self.send_json(200, router_models(with_combos=(s != "nolanes")))
+        if self.scenario("/api/version") is not None:
+            return self.send_json(200, {"currentVersion": "9.9.9"})
+        s = self.scenario("/api/v0/models")
+        if s is not None:
+            return self.send_json(200, lm_models(s))
+        self.send_json(404, {"error": {"message": "not found"}})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length)
+        auth_ok = self.headers.get("Authorization", "") == "Bearer " + KEY and KEY != ""
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = None
+        with open(LOGFILE, "a") as log:
+            log.write(json.dumps({"path": self.path, "auth_ok": auth_ok, "body": body}) + "\n")
+        if self.scenario("/v1/chat/completions") is None:
+            return self.send_json(404, {"error": {"message": "not found"}})
+        if not auth_ok:
+            return self.send_json(401, {"error": {"message": "Missing API key",
+                                                  "type": "authentication_error"}})
+        if body is None:
+            return self.send_json(400, {"error": {"message": "bad json"}})
+        user = ""
+        for m in body.get("messages", []):
+            if m.get("role") == "user":
+                user = m.get("content", "")
+        if "MOCK_500" in user:
+            return self.send_json(500, {"error": {"message": "upstream exploded"}})
+        if "MOCK_NOTJSON" in user:
+            return self.send_text(200, "data: this is not json\n\n")
+        if "MOCK_SLOW" in user:
+            time.sleep(1.5)
+        content = "mock answer from " + str(body.get("model"))
+        finish = "stop"
+        prompt_tokens = max(1, len(user) // 4)
+        if "MOCK_LENGTH" in user:
+            content, finish = "partial ans", "length"
+        if "MOCK_EMPTY" in user:
+            content, finish = "", "length"
+        if "MOCK_PARTS" in user:
+            content = [{"type": "text", "text": "part one, "}, {"type": "text", "text": "part two"}]
+        if "MOCK_BIGPROMPT" in user:
+            prompt_tokens = 999999
+        self.send_json(200, {
+            "id": "mock", "object": "chat.completion", "model": "upstream/" + str(body.get("model")),
+            "choices": [{"index": 0, "finish_reason": finish,
+                         "message": {"role": "assistant", "content": content}}],
+            "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 5,
+                      "total_tokens": prompt_tokens + 5},
+        })
+
+
+def main():
+    global LOGFILE
+    if len(sys.argv) != 3:
+        sys.exit("usage: mock_gateway.py PORTFILE LOGFILE")
+    portfile, LOGFILE = sys.argv[1], sys.argv[2]
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    with open(portfile, "w") as f:
+        f.write(str(server.server_address[1]))
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
