@@ -60,6 +60,7 @@ lanes() {
   (
     export LANES_ROUTER_URL=$BASE LANES_LMSTUDIO_URL=$BASE NINEROUTER_API_KEY=$KEY
     unset NINEROUTER_API_KEY_FILE LANES_HOSTED LANES_LOCAL_PREFIX LANES_BYTES_PER_TOKEN LANES_MARGIN_TOKENS
+    unset LANES_LOCAL_MODEL
     while [ $# -gt 0 ]; do
       case $1 in
         [A-Z]*=*)
@@ -161,6 +162,7 @@ t "check gives the reason per lane" out_has "NOT READY: no gateway key"
 lanes LANES_LMSTUDIO_URL=$DOWN check
 t "check exits 1 when LM Studio is down" rc_is 1
 t "check reports LM Studio down" out_has "LM Studio did not answer"
+t "check hints at the default port of LM Studio" out_has "default port of LM Studio itself is 1234"
 t "hosted lanes stay ready when LM Studio is down" out_has "fast     ready"
 lanes LANES_ROUTER_URL=$DOWN check
 t "check exits 1 when the gateway is down" rc_is 1
@@ -172,6 +174,17 @@ lanes LANES_LMSTUDIO_URL=$BASE/ghost check
 t "check reports a loaded model the gateway does not list" out_has "the gateway does not list local/m9"
 lanes LANES_LMSTUDIO_URL=$BASE/noctx check
 t "check reports a missing context size" out_has "no context size"
+lanes check
+t "check gives no port hint while LM Studio answers" out_lacks "hint"
+lanes LANES_LMSTUDIO_URL=$BASE/two check
+t "check exits 1 when two models are loaded and none is chosen" rc_is 1
+t "check names the loaded models and how to choose" out_has "LM Studio has 2 models loaded (m1, m2); set LANES_LOCAL_MODEL to the one to use"
+lanes LANES_LMSTUDIO_URL=$BASE/two LANES_LOCAL_MODEL=m2 check --json
+t "LANES_LOCAL_MODEL chooses between loaded models" out_jq '.ok == true and .lanes[0].model == "local/m2" and .lanes[0].context == 8192'
+lanes LANES_LOCAL_MODEL=m2 check
+t "LANES_LOCAL_MODEL must name a loaded model" out_has "LANES_LOCAL_MODEL names m2, which is not loaded in LM Studio (loaded: m1)"
+lanes LANES_LOCAL_MODEL=m1 check
+t "LANES_LOCAL_MODEL may name the only loaded model" rc_is 0
 lanes LANES_ROUTER_URL=$BASE/nolanes check
 t "check reports a combo the gateway does not list" out_has "the gateway does not list fast"
 lanes LANES_HOSTED=fast check --json
@@ -205,6 +218,24 @@ STDIN_FILE="$WORK/doc.txt"
 lanes ask local --stdin Summarise this
 STDIN_FILE=/dev/null
 t "--stdin adds standard input as material" req_jq '.body.messages[0].content | contains("----- BEGIN stdin -----\nalpha\nbeta\n")'
+n=$(requests)
+lanes ask local --file "$WORK/doc.txt"
+t "a file without a task is a usage error" rc_is 2
+t "the error asks for a task" err_has "the material needs a task"
+STDIN_FILE="$WORK/doc.txt"
+lanes ask local --stdin
+STDIN_FILE=/dev/null
+t "standard input without a task is a usage error" rc_is 2
+lanes ask local --file "$WORK/doc.txt" "   "
+t "a blank instruction is not a task" rc_is 2
+lanes ask local --system "  " --file "$WORK/doc.txt"
+t "a blank system message is not a task" rc_is 2
+t "material without a task is never sent" sent "$n"
+lanes ask local --system "List the words." --file "$WORK/doc.txt"
+t "a task in --system is enough" rc_is 0
+t "the material then points at the system message" req_jq '.body.messages[0].role == "system" and (.body.messages[1].content | endswith("Now carry out the task given in the system message.\n"))'
+lanes LANES_LMSTUDIO_URL=$BASE/two LANES_LOCAL_MODEL=m2 ask local hi
+t "the chosen local model gets the request" req_jq '.body.model == "local/m2"'
 lanes ask local --json hi
 t "--json prints the answer and the counts" out_jq '.content == "mock answer from local/m1" and .lane == "local" and .model == "local/m1" and .served_by == "upstream/local/m1" and .usage.completion_tokens == 5 and .finish_reason == "stop" and .context == 4096'
 lanes ask local -- --not-an-option text
@@ -267,6 +298,12 @@ echo "# not ready"
 n=$(requests)
 lanes LANES_LMSTUDIO_URL=$DOWN ask local hi
 t "local with LM Studio down is a service error" rc_is 1
+t "the error hints at the default port of LM Studio" err_has "default port of LM Studio itself is 1234"
+lanes LANES_LMSTUDIO_URL=$BASE/two ask local hi
+t "local with two loaded models and no choice is refused" rc_is 3
+t "the refusal names LANES_LOCAL_MODEL" err_has "set LANES_LOCAL_MODEL to the one to use"
+lanes LANES_LOCAL_MODEL=m2 ask local hi
+t "a chosen model that is not loaded is refused" rc_is 3
 lanes LANES_LMSTUDIO_URL=$BASE/none ask local hi
 t "local with nothing loaded is refused" rc_is 3
 t "the refusal says nothing is loaded" err_has "no model is loaded in LM Studio"

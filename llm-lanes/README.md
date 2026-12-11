@@ -13,8 +13,8 @@ a small helper.
 
 ```bash
 scripts/lanes check
-scripts/lanes ask local --file notes.md "Summarise this in five bullet points."
-scripts/lanes ask fast --non-sensitive --file README.md "List every command in this file."
+scripts/lanes ask local --file tickets.txt "Label each line bug, billing, feature or other. One label per line."
+scripts/lanes ask fast --non-sensitive --file README.md "Summarise this in five bullet points."
 ```
 
 - `lanes check` reports the health of the gateway and of LM Studio and says
@@ -23,7 +23,11 @@ scripts/lanes ask fast --non-sensitive --file README.md "List every command in t
   before sending, a prompt that does not fit the lane, a hosted lane without
   `--non-sensitive`, and text that looks like a credential.
 - The local lane only uses the model that is already loaded. The helper
-  never loads, unloads or configures a model.
+  never loads, unloads or configures a model. When more than one is loaded,
+  `LANES_LOCAL_MODEL` names the one to use.
+- It looks for the gateway at `127.0.0.1:20128` and for LM Studio at
+  `127.0.0.1:8090`. The default port of LM Studio itself is 1234: set
+  `LANES_LMSTUDIO_URL` (and `LANES_ROUTER_URL`) to match your machine.
 - The gateway key comes from `NINEROUTER_API_KEY` (or the file named by
   `NINEROUTER_API_KEY_FILE`). It is never printed, never put on a command
   line, and only sent over https or to this machine.

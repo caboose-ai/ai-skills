@@ -33,6 +33,9 @@ ROUTER_URL=${LANES_ROUTER_URL:-http://127.0.0.1:20128}
 LMSTUDIO_URL=${LANES_LMSTUDIO_URL:-http://127.0.0.1:8090}
 HOSTED_LANES=${LANES_HOSTED:-fast blitz}
 LOCAL_PREFIX=${LANES_LOCAL_PREFIX:-local/}
+# Which loaded model the local lane uses. Only needed when LM Studio has more
+# than one loaded: the lane never guesses between them.
+LOCAL_MODEL=${LANES_LOCAL_MODEL:-}
 BYTES_PER_TOKEN=${LANES_BYTES_PER_TOKEN:-3}
 MARGIN_TOKENS=${LANES_MARGIN_TOKENS:-512}
 ROUTER_URL=${ROUTER_URL%/}
@@ -99,10 +102,13 @@ Environment:
   NINEROUTER_API_KEY       gateway key (or NINEROUTER_API_KEY_FILE: a file
                            holding it on the first line). Never printed.
   LANES_ROUTER_URL         default http://127.0.0.1:20128
-  LANES_LMSTUDIO_URL       default http://127.0.0.1:8090
+  LANES_LMSTUDIO_URL       default http://127.0.0.1:8090. The default port of
+                           LM Studio itself is 1234: set this where it is used
   LANES_HOSTED             hosted lane names, default "fast blitz"
   LANES_LOCAL_PREFIX       what the gateway puts before a local model id,
                            default "local/"
+  LANES_LOCAL_MODEL        the LM Studio id of the loaded model the local lane
+                           uses. Needed only when more than one is loaded
   LANES_BYTES_PER_TOKEN    size estimate, default 3 (errs on the large side)
   LANES_MARGIN_TOKENS      spare room kept in the context, default 512
 
@@ -120,6 +126,11 @@ is_uint() {
     '' | *[!0-9]*) return 1 ;;
   esac
   return 0
+}
+
+# has_text STRING: true when it holds more than white space.
+has_text() {
+  [[ ${1:-} =~ [^[:space:]] ]]
 }
 
 make_tmp() {
@@ -203,6 +214,7 @@ build_report() {
     --arg router_url "$ROUTER_URL" --arg lm_url "$LMSTUDIO_URL" \
     --arg rcode "$rcode" --arg lcode "$lcode" --arg version "$version" \
     --arg hosted "$HOSTED_LANES" --arg prefix "$LOCAL_PREFIX" \
+    --arg want "$LOCAL_MODEL" \
     --argjson key_set "$key_set" \
     --slurpfile rm "$TMP/router.json" --slurpfile lm "$TMP/lm.json" '
     ($rm[0].data // []) as $models
@@ -214,7 +226,11 @@ build_report() {
     | def listed($id): [$models[] | select(.id == $id)] | .[0];
       def ctx: if . == null then null else (.context_length // null) end;
       def first_true: map(select(.[0])) | (.[0] // [true, null]) | .[1];
-      ($loaded[0] // null) as $m
+      ($want | length > 0) as $chosen
+      | ([$loaded[].id] | join(", ")) as $loaded_ids
+      | (if $chosen then ([$loaded[] | select(.id == $want)] | .[0] // null)
+         elif ($loaded | length) == 1 then $loaded[0]
+         else null end) as $m
       | (if $m == null then null else $prefix + $m.id end) as $gid
       | (if $gid == null then null else listed($gid) end) as $g
       | {
@@ -245,7 +261,9 @@ build_report() {
               why: ([
                 [($r_up | not), "the gateway did not answer"],
                 [($l_up | not), "LM Studio did not answer"],
-                [($m == null), "no model is loaded in LM Studio"],
+                [(($loaded | length) == 0), "no model is loaded in LM Studio"],
+                [($chosen and $m == null), "LANES_LOCAL_MODEL names \($want), which is not loaded in LM Studio (loaded: \($loaded_ids))"],
+                [($m == null), "LM Studio has \($loaded | length) models loaded (\($loaded_ids)); set LANES_LOCAL_MODEL to the one to use"],
                 [($g == null), "the gateway does not list \($gid)"],
                 [((($m // {}).loaded_context_length // 0) <= 0), "LM Studio reports no context size for the loaded model"],
                 [($key_set | not), "no gateway key"]
@@ -277,6 +295,9 @@ render_report() {
     "  models   \(.router.models.total) listed: \(.router.models.combos) combos, \(.router.models.local) local",
     "  key      " + (if .key.set then "set (not shown, not verified)" else "NOT SET: the gateway refuses requests without one" end),
     "lm studio  \(.lmstudio.url)  \(.lmstudio.up | yn) (HTTP \(.lmstudio.http))",
+    (if .lmstudio.up then empty
+     else "  hint     the default port of LM Studio itself is 1234: set LANES_LMSTUDIO_URL if that is where yours listens"
+     end),
     (if (.lmstudio.loaded | length) == 0 then "  loaded   nothing"
      else (.lmstudio.loaded[] | "  loaded   \(.id)  context \(.context // "unknown")"
        + (if .max_context then " of \(.max_context)" else "" end)
@@ -407,8 +428,13 @@ cmd_ask() {
     jq -n -e --argjson t "$temperature" '$t >= 0 and $t <= 2' >/dev/null 2>&1 ||
       usage_error "--temperature must be a number from 0 to 2, or the word default"
   fi
+  has_text "$instruction" || instruction=
   if [ -z "$instruction" ] && [ "$nfiles" -eq 0 ] && ! $use_stdin; then
     usage_error "ask: nothing to send (give an instruction, --file or --stdin)"
+  fi
+  # Material alone is not a request: the model would get text and no task.
+  if [ -z "$instruction" ] && ! has_text "$system"; then
+    usage_error "ask: the material needs a task (give an instruction after the options, or put the task in --system)"
   fi
   if [ "$kind" = hosted ] && ! $nonsensitive; then
     refuse "lane '$lane' is a hosted model outside this machine. Pass --non-sensitive to confirm that nothing in the prompt is private, personal or secret, or use the local lane."
@@ -458,6 +484,8 @@ cmd_ask() {
     done
     if [ -n "$instruction" ]; then
       printf '\nEnd of the material. Now carry out the instruction given at the top.\n' >>"$TMP/user.txt"
+    else
+      printf '\nEnd of the material. Now carry out the task given in the system message.\n' >>"$TMP/user.txt"
     fi
   fi
 
@@ -470,7 +498,12 @@ cmd_ask() {
   why=$(jq -r '.why // empty' <<<"$entry")
   case $why in
     '' | 'no gateway key') ;;
-    *'did not answer') die "lane '$lane' cannot be used: $why" ;;
+    *'did not answer')
+      if [ "$why" = "LM Studio did not answer" ]; then
+        note "nothing answered at $LMSTUDIO_URL. The default port of LM Studio itself is 1234: set LANES_LMSTUDIO_URL if that is where yours listens"
+      fi
+      die "lane '$lane' cannot be used: $why"
+      ;;
     *) refuse "lane '$lane' is not ready: $why" ;;
   esac
   is_uint "$context" || die "lane '$lane' reported an unusable context size"

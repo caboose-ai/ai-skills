@@ -13,6 +13,7 @@ A path prefix selects a scenario, so one server can play several states:
   /none/api/v0/models     LM Studio with nothing loaded
   /ghost/api/v0/models    LM Studio with a model the gateway does not list
   /noctx/api/v0/models    LM Studio with a loaded model and no context size
+  /two/api/v0/models      LM Studio with models m1 and m2 both loaded
   /v1/models              gateway with combos fast, blitz and local
   /nolanes/v1/models      gateway that lists no combos
 
@@ -59,6 +60,8 @@ def lm_models(scenario):
         m1 = dict(m1, id="m9")
     elif scenario == "noctx":
         del m1["loaded_context_length"]
+    elif scenario == "two":
+        m2 = dict(m2, state="loaded", loaded_context_length=8192)
     return {"object": "list", "data": [emb, m1, m2]}
 
 
