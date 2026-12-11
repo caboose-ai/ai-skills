@@ -61,6 +61,9 @@ lanes() {
     export LANES_ROUTER_URL=$BASE LANES_LMSTUDIO_URL=$BASE NINEROUTER_API_KEY=$KEY
     unset NINEROUTER_API_KEY_FILE LANES_HOSTED LANES_LOCAL_PREFIX LANES_BYTES_PER_TOKEN LANES_MARGIN_TOKENS
     unset LANES_LOCAL_MODEL LANES_MAX_INPUT_BYTES
+    # A shell start-up file could reset PATH inside the tool and hide the
+    # stand-in programs that one test puts in front of the real ones.
+    unset BASH_ENV ENV
     while [ $# -gt 0 ]; do
       case $1 in
         [A-Z]*=*)
@@ -486,6 +489,42 @@ printf 'a\0b\n' >"$WORK/bin.dat"
 lanes ask local --file "$WORK/bin.dat" hi
 t "a binary file is a usage error" rc_is 2
 t "a binary file is explained" err_has "is not text"
+
+echo "# no program the tool starts may inherit the key"
+# Every program the tool runs is replaced by a stand-in that looks at its own
+# environment and then runs the real program. This catches a short-lived
+# child that a scan of the process list can miss.
+if [ -r /proc/self/environ ]; then
+  mkdir -p "$WORK/spybin"
+  printf '%s\n' "$KEY" >"$WORK/spy-needle"
+  : >"$WORK/spy-leaks"
+  : >"$WORK/spy-used"
+  for tool in curl jq mktemp grep cut tr wc cat head basename rm; do
+    real=$(command -v "$tool") || continue
+    {
+      printf '#!/bin/bash\n'
+      printf 'IFS= read -r needle <%q\n' "$WORK/spy-needle"
+      printf 'echo %q >>%q\n' "$tool" "$WORK/spy-used"
+      printf 'while IFS= read -r -d "" kv; do\n'
+      printf '  case $kv in *"$needle"*) echo %q >>%q ;; esac\n' "$tool" "$WORK/spy-leaks"
+      printf 'done </proc/self/environ\n'
+      printf 'exec %q "$@"\n' "$real"
+    } >"$WORK/spybin/$tool"
+    chmod 755 "$WORK/spybin/$tool"
+  done
+  lanes PATH="$WORK/spybin:$PATH" ask local --file "$WORK/doc.txt" Summarise this
+  t "ask works through the stand-in programs" rc_is 0
+  lanes PATH="$WORK/spybin:$PATH" check
+  t "check works through the stand-in programs" rc_is 0
+  lanes PATH="$WORK/spybin:$PATH" help
+  lanes PATH="$WORK/spybin:$PATH" ask local --temperature 3 hi
+  OUT=$(sort -u "$WORK/spy-used" | tr '\n' ' ')
+  ERR=$(sort -u "$WORK/spy-leaks" | tr '\n' ' ')
+  t "the stand-ins were really used (curl, jq and mktemp among them)" [ "$(grep -c -x -E 'curl|jq|mktemp' <(sort -u "$WORK/spy-used"))" -eq 3 ]
+  t "no program started by ask, check or help had the key in its environment" [ ! -s "$WORK/spy-leaks" ]
+else
+  echo "# skipped: no /proc, cannot look at child environments"
+fi
 
 echo "# temporary files"
 leftover=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'lanes.*' -user "$(id -un)" 2>/dev/null | wc -l | tr -d ' ')

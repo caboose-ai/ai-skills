@@ -149,7 +149,8 @@ make_tmp() {
 }
 
 # Read the gateway key into a shell variable and take it out of the
-# environment, so that no child process inherits it.
+# environment, so that no child process inherits it. main calls this once,
+# before anything else runs.
 load_key() {
   KEY=${NINEROUTER_API_KEY:-}
   if [ -z "$KEY" ] && [ -n "${NINEROUTER_API_KEY_FILE:-}" ]; then
@@ -352,7 +353,6 @@ cmd_check() {
     shift
   done
   make_tmp
-  load_key
   build_report
   if $json; then
     jq . "$TMP/report.json"
@@ -474,7 +474,6 @@ cmd_ask() {
     refuse "the gateway URL $ROUTER_URL is plain http to another machine (or holds user info), so the key would cross the network unencrypted. Use https or a loopback address in LANES_ROUTER_URL."
 
   make_tmp
-  load_key
 
   # Put the prompt together: instruction first, then each piece of material
   # between marker lines. Every piece is checked for credentials first.
@@ -632,6 +631,10 @@ cmd_ask() {
 }
 
 main() {
+  # First of all, before any program is started: move the key out of the
+  # environment into a shell variable. Whatever runs later (cat, jq, mktemp,
+  # curl) then cannot inherit it.
+  load_key
   [ $# -gt 0 ] || { usage >&2; exit 2; }
   local cmd=$1
   shift
