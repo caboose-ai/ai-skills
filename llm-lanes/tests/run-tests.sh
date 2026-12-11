@@ -383,6 +383,18 @@ t "a key with quotes and backslashes arrives unchanged" rc_is 0
 kill "$MOCK2_PID" 2>/dev/null
 MOCK2_PID=
 
+# Nothing ambient may change where the key goes: a curl config file in the
+# home folder is not read, and a loopback gateway is reached directly even
+# when a proxy is set for everything.
+mkdir -p "$WORK/curlhome"
+printf 'header = "X-Lanes-Ambient: yes"\n' >"$WORK/curlhome/.curlrc"
+lanes HOME="$WORK/curlhome" CURL_HOME="$WORK/curlhome" ask local hi
+t "a curl config file in the home folder is not read" req_jq '.ambient == false'
+lanes ALL_PROXY=http://127.0.0.1:1 NO_PROXY= ask local hi
+t "a loopback gateway is reached without the proxy" rc_is 0
+lanes ALL_PROXY=http://127.0.0.1:1 NO_PROXY= check
+t "check reaches loopback services without the proxy" rc_is 0
+
 echo "# credentials in the prompt"
 n=$(requests)
 # Built at run time so that no token-shaped text is stored in this file.

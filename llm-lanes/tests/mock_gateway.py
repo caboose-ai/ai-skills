@@ -4,8 +4,9 @@
 Usage: mock_gateway.py PORTFILE LOGFILE
 
 Listens on 127.0.0.1 on a free port and writes the port number to PORTFILE.
-Every POST is appended to LOGFILE as one JSON line. The expected gateway key
-comes from the MOCK_KEY environment variable.
+Every POST is appended to LOGFILE as one JSON line ("ambient" says whether an
+X-Lanes-Ambient header arrived, which only a stray curl config would add). The
+expected gateway key comes from the MOCK_KEY environment variable.
 
 A path prefix selects a scenario, so one server can play several states:
 
@@ -111,7 +112,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             body = None
         with open(LOGFILE, "a") as log:
-            log.write(json.dumps({"path": self.path, "auth_ok": auth_ok, "body": body}) + "\n")
+            log.write(json.dumps({"path": self.path, "auth_ok": auth_ok, "body": body,
+                                  "ambient": self.headers.get("X-Lanes-Ambient") is not None}) + "\n")
         if self.scenario("/v1/chat/completions") is None:
             return self.send_json(404, {"error": {"message": "not found"}})
         if not auth_ok:

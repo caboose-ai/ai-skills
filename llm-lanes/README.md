@@ -30,7 +30,8 @@ scripts/lanes ask fast --non-sensitive --file README.md "Summarise this in five 
   `LANES_LMSTUDIO_URL` (and `LANES_ROUTER_URL`) to match your machine.
 - The gateway key comes from `NINEROUTER_API_KEY` (or the file named by
   `NINEROUTER_API_KEY_FILE`). It is never printed, never put on a command
-  line, and only sent over https or to this machine.
+  line, and only sent over https or to this machine. The helper reads no
+  curl config file and bypasses proxy settings for a gateway on this machine.
 
 Run `scripts/lanes help` for every option and environment variable.
 

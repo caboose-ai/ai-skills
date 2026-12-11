@@ -170,10 +170,27 @@ key_safe_url() {
   return 1
 }
 
+# is_loopback_url URL: does it point at this machine?
+is_loopback_url() {
+  case $1 in
+    http://127.0.0.1 | http://127.0.0.1[:/]* | https://127.0.0.1 | https://127.0.0.1[:/]*) return 0 ;;
+    http://localhost | http://localhost[:/]* | https://localhost | https://localhost[:/]*) return 0 ;;
+    'http://[::1]' | 'http://[::1]'[:/]* | 'https://[::1]' | 'https://[::1]'[:/]*) return 0 ;;
+  esac
+  return 1
+}
+
+# Nothing ambient may decide where a request goes. Every curl call starts
+# with -q, so no curl config file is read (one could turn on redirects, add
+# headers or set a proxy), and a URL on this machine is reached directly,
+# whatever the proxy variables say. Without this the key could leave the
+# machine on a request that was checked as local.
+
 # http_get URL OUTFILE -> prints the HTTP status, 000 when nothing answered.
 http_get() {
-  local out
-  out=$(curl -sS -o "$2" -w '%{http_code}' --connect-timeout 5 --max-time 15 "$1" 2>/dev/null) || true
+  local out direct=()
+  if is_loopback_url "$1"; then direct=(--noproxy '*'); fi
+  out=$(curl -q -sS "${direct[@]}" -o "$2" -w '%{http_code}' --connect-timeout 5 --max-time 15 "$1" 2>/dev/null) || true
   case $out in
     [0-9][0-9][0-9]) printf '%s' "$out" ;;
     *) printf '000' ;;
@@ -184,11 +201,12 @@ http_get() {
 # The key reaches curl through a config on standard input, so it never
 # appears in a process list.
 post_json() {
-  local k=$KEY out
+  local k=$KEY out direct=()
+  if is_loopback_url "$1"; then direct=(--noproxy '*'); fi
   k=${k//\\/\\\\}
   k=${k//\"/\\\"}
   out=$(printf 'header = "Authorization: Bearer %s"\n' "$k" |
-    curl -sS --config - -o "$3" -w '%{http_code} %{time_total}' \
+    curl -q -sS --config - "${direct[@]}" -o "$3" -w '%{http_code} %{time_total}' \
       --connect-timeout 5 --max-time "$4" \
       -H 'Content-Type: application/json' --data-binary "@$2" "$1" 2>"$TMP/curl.err") || true
   case $out in

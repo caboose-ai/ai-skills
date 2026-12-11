@@ -47,7 +47,9 @@ refuses requests without a key.
 
 `scripts/lanes` needs bash, curl and jq. It never loads a model, never
 prints the key, never puts the key on a command line, and only sends it
-over https or to this machine.
+over https or to this machine. It reads no curl config file, and a gateway
+on this machine is reached directly even when a proxy is set, so nothing in
+the environment can send the key somewhere else.
 
 ```bash
 lanes check                     # health of both services, which lanes are ready
