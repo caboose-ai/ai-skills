@@ -215,12 +215,21 @@ http_get() {
 # post_json URL BODYFILE OUTFILE TIMEOUT -> prints "<status> <seconds>".
 # The key reaches curl through a config on standard input, so it never
 # appears in a process list.
+# key_header: print the curl config line that carries the key. The key is
+# held in KEY (unset at the start, so never exported) and in positional
+# parameters, which a shell cannot export. A named local would take over the
+# export attribute of a caller's variable of the same name, and curl would
+# then find the key in its environment.
+key_header() {
+  set -- "${KEY//\\/\\\\}"
+  set -- "${1//\"/\\\"}"
+  printf 'header = "Authorization: Bearer %s"\n' "$1"
+}
+
 post_json() {
-  local k=$KEY out direct=()
+  local out direct=()
   if is_loopback_url "$1"; then direct=(--noproxy '*'); fi
-  k=${k//\\/\\\\}
-  k=${k//\"/\\\"}
-  out=$(printf 'header = "Authorization: Bearer %s"\n' "$k" |
+  out=$(key_header |
     curl -q -sS --config - "${direct[@]}" -o "$3" -w '%{http_code} %{time_total}' \
       --connect-timeout 5 --max-time "$4" \
       -H 'Content-Type: application/json' --data-binary "@$2" "$1" 2>"$TMP/curl.err") || true

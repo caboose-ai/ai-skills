@@ -527,6 +527,19 @@ if [ -r /proc/self/environ ]; then
   done
   lanes PATH="$WORK/spybin:$PATH" ask local --file "$WORK/doc.txt" Summarise this
   t "ask works through the stand-in programs" rc_is 0
+  # The same again with the caller exporting names the tool uses inside. A
+  # local variable takes over the export attribute of a caller's variable of
+  # the same name, so none of these may ever hold the key.
+  (
+    export LANES_ROUTER_URL=$BASE LANES_LMSTUDIO_URL=$BASE NINEROUTER_API_KEY=$KEY PATH="$WORK/spybin:$PATH"
+    unset BASH_ENV ENV
+    export k=caller key=caller KEY=caller TMP=caller out=caller
+    exec "$LANES" ask local --file "$WORK/doc.txt" Summarise this
+  ) >"$WORK/out" 2>"$WORK/err"
+  RC=$?
+  OUT=$(cat "$WORK/out")
+  ERR=$(cat "$WORK/err")
+  t "ask works when the caller exports the tool's inner names" rc_is 0
   lanes PATH="$WORK/spybin:$PATH" check
   t "check works through the stand-in programs" rc_is 0
   lanes PATH="$WORK/spybin:$PATH" help
