@@ -490,6 +490,19 @@ lanes ask local --file "$WORK/bin.dat" hi
 t "a binary file is a usage error" rc_is 2
 t "a binary file is explained" err_has "is not text"
 
+# A caller can switch tracing on for every bash script by exporting
+# SHELLOPTS. A trace of this tool would print the key.
+(
+  export LANES_ROUTER_URL=$BASE LANES_LMSTUDIO_URL=$BASE NINEROUTER_API_KEY=$KEY
+  unset BASH_ENV ENV
+  exec env SHELLOPTS=xtrace "$LANES" ask local hi
+) >"$WORK/out" 2>"$WORK/err"
+RC=$?
+OUT=$(cat "$WORK/out")
+ERR=$(cat "$WORK/err")
+t "ask works when the caller has tracing switched on" rc_is 0
+t "a trace switched on by the caller does not print the key" err_lacks "$KEY"
+
 echo "# no program the tool starts may inherit the key"
 # Every program the tool runs is replaced by a stand-in that looks at its own
 # environment and then runs the real program. This catches a short-lived

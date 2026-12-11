@@ -23,6 +23,9 @@
 #              3 refused before sending (too big, not ready, looks secret)
 #              4 answer printed, but it was cut off at the output limit
 
+# A caller can switch tracing on for every bash script by exporting SHELLOPTS,
+# and a trace would print the key. Nothing in this script is traced.
+set +x +v
 set -u
 set -o pipefail
 
