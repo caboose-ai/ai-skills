@@ -41,6 +41,11 @@ MARGIN_TOKENS=${LANES_MARGIN_TOKENS:-512}
 ROUTER_URL=${ROUTER_URL%/}
 LMSTUDIO_URL=${LMSTUDIO_URL%/}
 
+# No lane takes more than a few megabytes. Input above this is refused
+# before it is copied anywhere, so a huge file or an endless pipe cannot fill
+# the disk.
+MAX_INPUT_BYTES=${LANES_MAX_INPUT_BYTES:-8388608}
+
 LOCAL_MAX_TOKENS=1024
 HOSTED_MAX_TOKENS=4096
 DEFAULT_TEMPERATURE=0.2
@@ -58,6 +63,10 @@ SECRET_PATTERNS="$SECRET_PATTERNS"'|xox[baprs]-[A-Za-z0-9-]{10,}'
 SECRET_PATTERNS="$SECRET_PATTERNS"'|AIza[0-9A-Za-z_-]{35}'
 SECRET_PATTERNS="$SECRET_PATTERNS"'|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
 
+# TMP and KEY may arrive exported from the caller's environment. A shell
+# keeps a name exported when it assigns to it, so the gateway key would then
+# be inherited by every program this script starts. Drop the names first.
+unset TMP KEY
 TMP=
 KEY=
 
@@ -110,6 +119,8 @@ Environment:
   LANES_LOCAL_MODEL        the LM Studio id of the loaded model the local lane
                            uses. Needed only when more than one is loaded
   LANES_BYTES_PER_TOKEN    size estimate, default 3 (errs on the large side)
+  LANES_MAX_INPUT_BYTES    most material accepted in one request, default
+                           8388608. More is refused before it is read in full
   LANES_MARGIN_TOKENS      spare room kept in the context, default 512
 
 Exit status: 0 ok, 1 service error, 2 usage error, 3 refused before
@@ -439,6 +450,7 @@ cmd_ask() {
   { is_uint "$timeout" && [ "$timeout" -gt 0 ]; } || usage_error "--timeout must be a whole number of seconds above 0"
   { is_uint "$BYTES_PER_TOKEN" && [ "$BYTES_PER_TOKEN" -gt 0 ]; } || usage_error "LANES_BYTES_PER_TOKEN must be a whole number above 0"
   is_uint "$MARGIN_TOKENS" || usage_error "LANES_MARGIN_TOKENS must be a whole number"
+  { is_uint "$MAX_INPUT_BYTES" && [ "$MAX_INPUT_BYTES" -gt 0 ]; } || usage_error "LANES_MAX_INPUT_BYTES must be a whole number above 0"
   if [ "$temperature" = default ]; then
     temperature=null
   else
@@ -473,8 +485,10 @@ cmd_ask() {
     printf '%s\n' "$instruction" >>"$TMP/user.txt"
     scan_for_secrets "$TMP/user.txt" "the instruction"
   fi
+  local size total=0
   if $use_stdin; then
-    cat >"$TMP/stdin.txt" || die "could not read standard input"
+    # Take one byte more than the cap at most: enough to know it is too much.
+    head -c "$((MAX_INPUT_BYTES + 1))" >"$TMP/stdin.txt" || die "could not read standard input"
     files+=("$TMP/stdin.txt")
   fi
   if [ ${#files[@]} -gt 0 ]; then
@@ -490,7 +504,12 @@ cmd_ask() {
         label=${label//[!A-Za-z0-9._-]/_}
         what="the file '$label'"
       fi
-      if [ "$(LC_ALL=C tr -d '\000' <"$f" | wc -c)" -ne "$(wc -c <"$f")" ]; then
+      size=$(wc -c <"$f")
+      total=$((total + size))
+      if [ "$total" -gt "$MAX_INPUT_BYTES" ]; then
+        refuse "with $what the material is larger than $MAX_INPUT_BYTES bytes, more than any lane takes. Cut it down first."
+      fi
+      if [ "$(LC_ALL=C tr -d '\000' <"$f" | wc -c)" -ne "$size" ]; then
         usage_error "$what is not text (it contains NUL bytes)"
       fi
       scan_for_secrets "$f" "$what"

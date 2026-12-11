@@ -60,7 +60,7 @@ lanes() {
   (
     export LANES_ROUTER_URL=$BASE LANES_LMSTUDIO_URL=$BASE NINEROUTER_API_KEY=$KEY
     unset NINEROUTER_API_KEY_FILE LANES_HOSTED LANES_LOCAL_PREFIX LANES_BYTES_PER_TOKEN LANES_MARGIN_TOKENS
-    unset LANES_LOCAL_MODEL
+    unset LANES_LOCAL_MODEL LANES_MAX_INPUT_BYTES
     while [ $# -gt 0 ]; do
       case $1 in
         [A-Z]*=*)
@@ -279,6 +279,28 @@ lanes ask fast --non-sensitive --file "$WORK/huge.txt" Summarise
 t "200 kB fits the 128000 lane" rc_is 0
 lanes ask blitz --non-sensitive --file "$WORK/huge.txt" Summarise
 t "200 kB is refused on the 64000 lane" rc_is 3
+n=$(requests)
+STDIN_FILE="$WORK/big.txt"
+lanes LANES_MAX_INPUT_BYTES=1000 ask fast --non-sensitive --stdin Summarise
+STDIN_FILE=/dev/null
+t "standard input above the input cap is refused" rc_is 3
+t "the refusal names the cap" err_has "larger than 1000 bytes"
+lanes LANES_MAX_INPUT_BYTES=1000 ask fast --non-sensitive --file "$WORK/big.txt" Summarise
+t "a file above the input cap is refused" rc_is 3
+lanes LANES_MAX_INPUT_BYTES=100000 ask fast --non-sensitive --file "$WORK/big.txt" --file "$WORK/big.txt" Summarise
+t "files that pass the cap together are refused" rc_is 3
+lanes LANES_MAX_INPUT_BYTES=0 ask local hi
+t "LANES_MAX_INPUT_BYTES=0 is a usage error" rc_is 2
+# A producer that never ends must be refused, not spooled to disk.
+(
+  export LANES_ROUTER_URL=$BASE LANES_LMSTUDIO_URL=$BASE NINEROUTER_API_KEY=$KEY LANES_MAX_INPUT_BYTES=100000
+  yes | timeout 20 "$LANES" ask fast --non-sensitive --stdin Summarise
+) >"$WORK/out" 2>"$WORK/err"
+RC=$?
+OUT=$(cat "$WORK/out")
+ERR=$(cat "$WORK/err")
+t "an endless stream is refused" rc_is 3
+t "nothing above the cap was sent" sent "$n"
 
 echo "# hosted lanes"
 n=$(requests)
@@ -350,17 +372,36 @@ t "the refused requests sent nothing" sent $((n + 1))
 # The key must never be an argument of any process. Watch the process list
 # while a slow request is in flight.
 if [ -r /proc/self/cmdline ]; then
+  # The caller's environment also holds exported variables named KEY and TMP,
+  # the names the tool uses inside. The key must not ride out to curl, jq or
+  # grep in a variable that was exported before the tool started.
   (
     export LANES_ROUTER_URL=$BASE LANES_LMSTUDIO_URL=$BASE NINEROUTER_API_KEY=$KEY
+    export KEY=set-by-the-caller TMP=set-by-the-caller
     exec "$LANES" ask local MOCK_SLOW
   ) >/dev/null 2>&1 &
   slow_pid=$!
   leaked=no
+  env_leaked=no
   scans=0
   while kill -0 "$slow_pid" 2>/dev/null; do
     seen=$(cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' ' ')
     scans=$((scans + 1))
     if [[ $seen == *"$KEY"* ]]; then leaked=yes; fi
+    # Environments of the programs the tool started. The tool itself and its
+    # own subshells (all bash) were handed the key on purpose. Only shell
+    # builtins are used here, so that this check puts the key in no argv.
+    for e in /proc/[0-9]*/environ; do
+      p=${e#/proc/}
+      p=${p%/environ}
+      [ "$p" = "$slow_pid" ] && continue
+      # The stand-in server was given the same made-up key so it can check it.
+      [ "$p" = "$MOCK_PID" ] && continue
+      { read -r comm <"/proc/$p/comm"; } 2>/dev/null || continue
+      [ "$comm" = bash ] && continue
+      { penv=$(<"$e"); } 2>/dev/null || continue
+      if [[ $penv == *"$KEY"* ]]; then env_leaked=yes; fi
+    done
   done
   wait "$slow_pid"
   RC=$?
@@ -369,6 +410,7 @@ if [ -r /proc/self/cmdline ]; then
   t "the slow request finished" rc_is 0
   t "the process list was scanned while it ran" [ "$scans" -ge 5 ]
   t "the key never appeared in a process list" [ "$leaked" = no ]
+  t "the key never appeared in the environment of a child program" [ "$env_leaked" = no ]
 else
   echo "# skipped: no /proc, cannot watch the process list"
 fi

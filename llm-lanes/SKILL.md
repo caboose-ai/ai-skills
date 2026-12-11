@@ -45,6 +45,12 @@ refuses requests without a key.
 
 ## The helper
 
+The helper is `scripts/lanes` in this skill's folder. Call it by its path,
+`<skill-dir>/scripts/lanes`, where `<skill-dir>` is the folder this skill was
+loaded from (as a plugin: `${CLAUDE_PLUGIN_ROOT}/scripts/lanes`). It is not
+on `PATH` unless you put it there. The examples below write `lanes` for
+short.
+
 `scripts/lanes` needs bash, curl and jq. It never loads a model, never
 prints the key, never puts the key on a command line, and only sends it
 over https or to this machine. It reads no curl config file, and a gateway
@@ -97,6 +103,8 @@ gateway). `lanes help` lists every setting.
   (`--max-tokens`), less 512 spare.
 - When it does not fit: split by section, ask per part, then ask once more
   over the partial answers. Do not raise the context.
+- Material above 8 MB in total (`LANES_MAX_INPUT_BYTES`) is refused before
+  it is read in full, so a huge file or an endless pipe cannot fill the disk.
 
 ## Checking the answer
 

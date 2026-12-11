@@ -33,7 +33,10 @@ scripts/lanes ask fast --non-sensitive --file README.md "Summarise this in five 
   line, and only sent over https or to this machine. The helper reads no
   curl config file and bypasses proxy settings for a gateway on this machine.
 
-Run `scripts/lanes help` for every option and environment variable.
+Run `scripts/lanes help` for every option and environment variable. Once the
+skill is installed, the helper sits in the skill's own folder, not on `PATH`:
+call it as `<skill-dir>/scripts/lanes` (as a plugin,
+`${CLAUDE_PLUGIN_ROOT}/scripts/lanes`).
 
 ## Tests
 
