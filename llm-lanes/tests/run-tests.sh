@@ -36,20 +36,21 @@ done
 # A made-up key for this run. It only has to match the stand-in server.
 KEY="test-key-$$-$RANDOM-$RANDOM"
 
-start_mock() { # start_mock KEY PORTFILE LOGFILE -> sets LAST_PID
+start_mock() { # start_mock KEY PORTFILE LOGFILE [HOST] -> sets LAST_PID
   : >"$3"
-  MOCK_KEY=$1 python3 "$HERE/mock_gateway.py" "$2" "$3" &
+  : >"$3.gets"
+  MOCK_KEY=$1 MOCK_HOST=${4:-127.0.0.1} python3 "$HERE/mock_gateway.py" "$2" "$3" 2>/dev/null &
   LAST_PID=$!
   local i
   for i in $(seq 1 100); do
     [ -s "$2" ] && return 0
+    kill -0 "$LAST_PID" 2>/dev/null || return 1
     sleep 0.05
   done
-  echo "the stand-in server did not start"
-  exit 1
+  return 1
 }
 
-start_mock "$KEY" "$WORK/port" "$WORK/requests.log"
+start_mock "$KEY" "$WORK/port" "$WORK/requests.log" || { echo "the stand-in server did not start"; exit 1; }
 MOCK_PID=$LAST_PID
 BASE="http://127.0.0.1:$(cat "$WORK/port")"
 DOWN="http://127.0.0.1:1"
@@ -60,6 +61,7 @@ lanes() {
   (
     export LANES_ROUTER_URL=$BASE LANES_LMSTUDIO_URL=$BASE NINEROUTER_API_KEY=$KEY
     unset NINEROUTER_API_KEY_FILE LANES_HOSTED LANES_LOCAL_PREFIX LANES_BYTES_PER_TOKEN LANES_MARGIN_TOKENS
+    unset LANES_HOSTED_MARGIN_TOKENS
     unset LANES_LOCAL_MODEL LANES_MAX_INPUT_BYTES
     # A shell start-up file could reset PATH inside the tool and hide the
     # stand-in programs that one test puts in front of the real ones.
@@ -305,6 +307,34 @@ ERR=$(cat "$WORK/err")
 t "an endless stream is refused" rc_is 3
 t "nothing above the cap was sent" sent "$n"
 
+echo "# spare room on hosted lanes (blitz 64000, 60000 for the answer, 1024 spare: 2976 tokens, 8928 bytes)"
+lanes ask blitz --non-sensitive --dry-run hi
+t "a hosted lane keeps 1024 spare" out_jq '.margin_tokens == 1024 and .prompt_budget_tokens == (64000 - 4096 - 1024)'
+lanes ask local --dry-run hi
+t "the local lane keeps 512 spare" out_jq '.margin_tokens == 512'
+n=$(requests)
+lanes ask blitz --non-sensitive --max-tokens 60000 --dry-run "$(chars 8927)"
+t "a hosted prompt of exactly the limit fits" out_jq '.fits == true and .prompt_budget_tokens == 2976 and .estimated_prompt_tokens == 2976'
+lanes ask blitz --non-sensitive --max-tokens 60000 "$(chars 8928)"
+t "one byte more is refused on the hosted lane" rc_is 3
+t "the refusal names the hosted spare room" err_has "less 60000 for the answer and 1024 spare"
+# With 512 spare this prompt (3300 tokens) would have fitted (3488).
+lanes ask blitz --non-sensitive --max-tokens 60000 "$(chars 9899)"
+t "a hosted prompt that fits only 512 spare is refused" rc_is 3
+t "the hosted refusals sent nothing" sent "$n"
+lanes LANES_MARGIN_TOKENS=100 ask local --dry-run hi
+t "LANES_MARGIN_TOKENS still sets the local spare room" out_jq '.margin_tokens == 100 and .prompt_budget_tokens == (4096 - 1024 - 100)'
+lanes LANES_MARGIN_TOKENS=100 ask fast --non-sensitive --dry-run hi
+t "a small LANES_MARGIN_TOKENS does not shrink the hosted spare room" out_jq '.margin_tokens == 1024'
+lanes LANES_MARGIN_TOKENS=2000 ask fast --non-sensitive --dry-run hi
+t "a larger LANES_MARGIN_TOKENS also applies to hosted lanes" out_jq '.margin_tokens == 2000'
+lanes LANES_HOSTED_MARGIN_TOKENS=700 ask fast --non-sensitive --dry-run hi
+t "LANES_HOSTED_MARGIN_TOKENS sets the hosted spare room" out_jq '.margin_tokens == 700'
+lanes LANES_HOSTED_MARGIN_TOKENS=700 ask local --dry-run hi
+t "LANES_HOSTED_MARGIN_TOKENS leaves the local lane alone" out_jq '.margin_tokens == 512'
+lanes LANES_HOSTED_MARGIN_TOKENS=lots ask fast --non-sensitive hi
+t "LANES_HOSTED_MARGIN_TOKENS rejects text" rc_is 2
+
 echo "# hosted lanes"
 n=$(requests)
 lanes ask fast hello
@@ -420,7 +450,7 @@ fi
 
 # A key with characters that need escaping must arrive unchanged.
 ODD='we"ird\key$x'\''y'
-start_mock "$ODD" "$WORK/port2" "$WORK/requests2.log"
+start_mock "$ODD" "$WORK/port2" "$WORK/requests2.log" || { echo "the stand-in server did not start"; exit 1; }
 MOCK2_PID=$LAST_PID
 BASE2="http://127.0.0.1:$(cat "$WORK/port2")"
 lanes LANES_ROUTER_URL=$BASE2 LANES_LMSTUDIO_URL=$BASE2 "NINEROUTER_API_KEY=$ODD" ask local hi
@@ -439,6 +469,50 @@ lanes ALL_PROXY=http://127.0.0.1:1 NO_PROXY= ask local hi
 t "a loopback gateway is reached without the proxy" rc_is 0
 lanes ALL_PROXY=http://127.0.0.1:1 NO_PROXY= check
 t "check reaches loopback services without the proxy" rc_is 0
+
+echo "# a gateway that requires the key for its model list"
+gets() { cat "$WORK/requests.log.gets"; }
+: >"$WORK/requests.log.gets"
+lanes LANES_ROUTER_URL=$BASE/keyed check --json
+t "check passes against a gateway that requires the key" rc_is 0
+t "the report is complete" out_jq '.ok == true and .router.up == true and .router.key_required == false and .router.version == "9.9.9" and .lanes[0].model == "local/m1"'
+t "the model list request carried the key" [ "$(gets | jq -s '[.[] | select(.path == "/keyed/v1/models")] | length > 0 and all(.auth_ok)')" = true ]
+t "the version request carried the key" [ "$(gets | jq -s '[.[] | select(.path == "/keyed/api/version")] | length > 0 and all(.auth_ok)')" = true ]
+t "LM Studio was never sent any Authorization header" [ "$(gets | jq -s '[.[] | select(.path | endswith("/api/v0/models"))] | length > 0 and all(.auth_any | not)')" = true ]
+lanes LANES_ROUTER_URL=$BASE/keyed ask local hi
+t "ask works against a gateway that requires the key" rc_is 0
+lanes LANES_ROUTER_URL=$BASE/keyed NINEROUTER_API_KEY= check
+t "check exits 1 when the gateway requires a key and none is set" rc_is 1
+t "the gateway line says it refused" out_has "REFUSED: it requires a valid key (HTTP 401)"
+t "the lanes say a key is required and none is set" out_has "NOT READY: the gateway requires a key (HTTP 401) and none is set"
+t "it is not reported as not answering" out_lacks "did not answer"
+lanes LANES_ROUTER_URL=$BASE/keyed NINEROUTER_API_KEY=not-the-key check
+t "check exits 1 when the gateway refuses the key" rc_is 1
+t "the lanes say the key was refused" out_has "NOT READY: the gateway refused the key (HTTP 401)"
+t "check does not print the wrong key" out_lacks "not-the-key"
+n=$(requests)
+lanes LANES_ROUTER_URL=$BASE/keyed NINEROUTER_API_KEY=not-the-key ask local hi
+t "ask with a refused key is refused before sending" rc_is 3
+t "the refusal says the key was refused" err_has "the gateway refused the key"
+lanes LANES_ROUTER_URL=$BASE/keyed NINEROUTER_API_KEY=not-the-key ask fast --non-sensitive hi
+t "the hosted lanes are refused the same way" rc_is 3
+t "no prompt was sent with a refused key" sent "$n"
+# The key must not cross a network unencrypted, not even for the model list.
+# 127.0.0.2 is on this machine, but the tool counts only 127.0.0.1,
+# localhost and ::1 as local, so it stands in for another machine here.
+if start_mock "$KEY" "$WORK/port3" "$WORK/requests3.log" 127.0.0.2; then
+  MOCK2_PID=$LAST_PID
+  BASE3="http://127.0.0.2:$(cat "$WORK/port3")"
+  lanes LANES_ROUTER_URL=$BASE3/keyed NO_PROXY=127.0.0.2 check
+  t "check against a keyed plain-http gateway elsewhere exits 1" rc_is 1
+  t "it explains that the key is not sent there" out_has "the key is never sent over plain http to another machine"
+  t "the remote gateway reached was the stand-in" [ -s "$WORK/requests3.log.gets" ]
+  t "no Authorization header reached the plain-http gateway" [ "$(jq -s 'all(.auth_any | not)' "$WORK/requests3.log.gets")" = true ]
+  kill "$MOCK2_PID" 2>/dev/null
+  MOCK2_PID=
+else
+  echo "# skipped: cannot listen on 127.0.0.2"
+fi
 
 echo "# credentials in the prompt"
 n=$(requests)
