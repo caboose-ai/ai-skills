@@ -206,13 +206,13 @@ t "ask local prints only the answer" out_is "mock answer from local/m1"
 t "ask local reports on stderr" err_has "local via local/m1"
 t "ask local sends the key" req_jq '.auth_ok == true'
 t "ask local names the loaded model" req_jq '.body.model == "local/m1"'
-t "ask local sends the defaults" req_jq '.body.stream == false and .body.max_tokens == 1024 and .body.temperature == 0.2'
+t "ask local sends the defaults" req_jq '.body.stream == false and .body.max_tokens == 2048 and .body.temperature == 0.2'
 t "ask local sends the instruction as the only message" req_jq '(.body.messages | length) == 1 and .body.messages[0].role == "user" and .body.messages[0].content == "Say hello\n"'
 t "ask does not print the key" err_lacks "$KEY"
 lanes ask local --system "Be brief" --max-tokens 50 --temperature 0 hi
 t "--system, --max-tokens and --temperature are sent" req_jq '.body.messages[0] == {role: "system", content: "Be brief"} and .body.max_tokens == 50 and .body.temperature == 0'
 lanes ask local --temperature default hi
-t "--temperature default sends no temperature" req_jq '(.body | has("temperature") | not) and .body.max_tokens == 1024 and .body.stream == false'
+t "--temperature default sends no temperature" req_jq '(.body | has("temperature") | not) and .body.max_tokens == 2048 and .body.stream == false'
 printf 'alpha\nbeta\n' >"$WORK/doc.txt"
 lanes ask local --file "$WORK/doc.txt" Summarise this
 t "--file exits 0" rc_is 0
@@ -250,27 +250,57 @@ t "an answer made of parts is joined" out_is "part one, part two"
 lanes NINEROUTER_API_KEY= NINEROUTER_API_KEY_FILE="$WORK/keyfile" ask local hi
 t "ask works with the key from a file" rc_is 0
 
-echo "# size limits (context 4096, 1024 for the answer, 512 spare: 2560 tokens, 7680 bytes)"
+echo "# --no-think"
 n=$(requests)
-lanes ask local "$(chars 7679)"
+lanes ask local --no-think Say hello
+t "--no-think exits 0" rc_is 0
+t "--no-think adds the switch after the instruction" req_jq '.body.messages[0].content == "Say hello /no_think\n"'
+t "--no-think keeps the smaller answer limit" req_jq '.body.max_tokens == 1024'
+lanes ask local --no-think --max-tokens 300 hi
+t "--max-tokens still wins over the --no-think default" req_jq '.body.max_tokens == 300'
+lanes ask local --no-think --file "$WORK/doc.txt" Summarise this
+t "with material the switch stays on the instruction line" req_jq '.body.messages[0].content | (startswith("Summarise this /no_think\n") and endswith("Now carry out the instruction given at the top.\n"))'
+t "the material itself is not changed" req_jq '.body.messages[0].content | contains("----- BEGIN doc.txt -----\nalpha\nbeta\n\n----- END doc.txt -----")'
+lanes ask local --no-think --system "List the words." --file "$WORK/doc.txt"
+t "with the task in --system the switch goes there" req_jq '.body.messages[0] == {role: "system", content: "List the words. /no_think"} and (.body.messages[1].content | contains("/no_think") | not)'
+lanes ask local hi
+t "without --no-think no switch is sent" req_jq '(.body.messages[0].content | contains("/no_think") | not) and .body.max_tokens == 2048'
+n=$(requests)
+lanes ask fast --non-sensitive --no-think hi
+t "--no-think on a hosted lane is a usage error" rc_is 2
+t "the error says it is for the local lane" err_has "--no-think is for the local lane only"
+lanes ask blitz --non-sensitive --no-think --dry-run hi
+t "--no-think on blitz is refused too" rc_is 2
+t "nothing was sent for --no-think on a hosted lane" sent "$n"
+lanes ask local --no-think --dry-run "$(chars 7669)"
+t "--no-think leaves the old local room (2560 tokens with the switch)" out_jq '.fits == true and .prompt_budget_tokens == 2560 and .max_tokens == 1024'
+lanes ask local --no-think --dry-run "$(chars 7670)"
+t "the switch counts toward the size check" rc_is 3
+lanes help
+t "help lists --no-think" out_has "--no-think"
+t "help gives both local defaults" out_has "default: local 2048, or"
+
+echo "# size limits (context 4096, 2048 for the answer, 512 spare: 1536 tokens, 4608 bytes)"
+n=$(requests)
+lanes ask local "$(chars 4607)"
 t "a prompt of exactly the limit is sent" rc_is 0
 t "it was sent" sent $((n + 1))
-lanes ask local "$(chars 7680)"
+lanes ask local "$(chars 4608)"
 t "one byte more is refused" rc_is 3
-t "the refusal gives the limit" err_has "takes at most 2560"
+t "the refusal gives the limit" err_has "takes at most 1536"
 t "the refusal says nothing was sent" err_has "no request was sent"
 t "nothing was sent" sent $((n + 1))
-lanes ask local --dry-run "$(chars 7679)"
+lanes ask local --dry-run "$(chars 4607)"
 t "--dry-run exits 0 when it fits" rc_is 0
-t "--dry-run reports the estimate" out_jq '.fits == true and .estimated_prompt_tokens == 2560 and .prompt_budget_tokens == 2560 and .model == "local/m1"'
-lanes ask local --dry-run "$(chars 7680)"
+t "--dry-run reports the estimate" out_jq '.fits == true and .estimated_prompt_tokens == 1536 and .prompt_budget_tokens == 1536 and .model == "local/m1"'
+lanes ask local --dry-run "$(chars 4608)"
 t "--dry-run exits 3 when it does not fit" rc_is 3
 t "--dry-run sends nothing" sent $((n + 1))
 lanes ask local --max-tokens 4000 hi
 t "an answer limit that fills the context is a usage error" rc_is 2
 lanes ask local --max-tokens 512 "$(chars 7680)"
 t "a smaller answer limit leaves more room" rc_is 0
-lanes LANES_BYTES_PER_TOKEN=4 ask local "$(chars 7680)"
+lanes LANES_BYTES_PER_TOKEN=4 ask local --max-tokens 1024 "$(chars 7680)"
 t "LANES_BYTES_PER_TOKEN changes the estimate" rc_is 0
 chars 60000 >"$WORK/big.txt"
 n=$(requests)
@@ -323,7 +353,7 @@ lanes ask blitz --non-sensitive --max-tokens 60000 "$(chars 9899)"
 t "a hosted prompt that fits only 512 spare is refused" rc_is 3
 t "the hosted refusals sent nothing" sent "$n"
 lanes LANES_MARGIN_TOKENS=100 ask local --dry-run hi
-t "LANES_MARGIN_TOKENS still sets the local spare room" out_jq '.margin_tokens == 100 and .prompt_budget_tokens == (4096 - 1024 - 100)'
+t "LANES_MARGIN_TOKENS still sets the local spare room" out_jq '.margin_tokens == 100 and .prompt_budget_tokens == (4096 - 2048 - 100)'
 lanes LANES_MARGIN_TOKENS=100 ask fast --non-sensitive --dry-run hi
 t "a small LANES_MARGIN_TOKENS does not shrink the hosted spare room" out_jq '.margin_tokens == 1024'
 lanes LANES_MARGIN_TOKENS=2000 ask fast --non-sensitive --dry-run hi
@@ -543,10 +573,15 @@ echo "# answers"
 lanes ask local MOCK_LENGTH
 t "a cut-off answer exits 4" rc_is 4
 t "a cut-off answer is still printed" out_is "partial ans"
-t "a cut-off answer is flagged" err_has "cut off at --max-tokens 1024"
+t "a cut-off answer is flagged" err_has "cut off at --max-tokens 2048"
 lanes ask local MOCK_EMPTY
 t "an empty answer is an error" rc_is 1
 t "an empty answer is explained" err_has "returned no answer text"
+t "an empty local answer suggests --no-think" err_has "or pass --no-think"
+lanes ask local --no-think MOCK_EMPTY
+t "with --no-think it does not suggest --no-think again" err_lacks "pass --no-think"
+lanes ask fast --non-sensitive MOCK_EMPTY
+t "an empty hosted answer does not suggest --no-think" err_lacks "no-think"
 lanes ask local MOCK_500
 t "a gateway error is an error" rc_is 1
 t "a gateway error shows the status and the message" err_has "HTTP 500: upstream exploded"

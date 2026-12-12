@@ -61,7 +61,8 @@ the environment can send the key somewhere else.
 lanes check                     # health of both services, which lanes are ready
 lanes check --json              # the same as JSON, for before and after diffs
 
-lanes ask local --file tickets.txt "Label each line bug, billing, feature or other. One label per line."
+lanes ask local --no-think --file tickets.txt "Label each line bug, billing, feature or other. One label per line."
+lanes ask local --file status.json "Say how many apps are up out of the total, in one sentence."   # thinking on
 git log --oneline -50 | lanes ask local --stdin "Group these commits by theme."
 lanes ask fast --non-sensitive --file README.md "Summarise this in five bullet points."
 lanes ask local --dry-run --file big.log "Find the first error."   # does it fit?
@@ -80,6 +81,22 @@ input alone is not a request: give the task as the instruction, or in
 | 2 | usage error | fix the command |
 | 3 | refused before sending: too big, lane not ready, hosted lane without `--non-sensitive`, or it looks like a credential | read the message; nothing was sent |
 | 4 | answered, but cut off at `--max-tokens` | raise the limit or ask for less |
+
+### Thinking on or off (local lane)
+
+The local model (qwen3-14b) thinks before it answers. That makes it
+accurate but slow (10 to 25 s a job), and thinking needs answer room: the
+local default limit is 2048 tokens. `--no-think` adds Qwen's switch
+(`/no_think`) after the task, so the model answers at once (2 to 7 s) with a
+default limit of 1024. On hosted lanes `--no-think` is refused.
+
+| Job | Mode |
+|---|---|
+| Sort into labels, pull fields into JSON, plain summaries | `--no-think` |
+| Anything that counts, adds up, compares or checks facts (status reports, totals) | thinking on (the default) |
+
+With thinking off, qwen3-14b miscounted "8 of 9 apps up" as "one of eight";
+with thinking on it got it right.
 
 The key comes from `NINEROUTER_API_KEY` (or a file named by
 `NINEROUTER_API_KEY_FILE`), supplied by the secret store. Never ask for it
@@ -127,9 +144,11 @@ gateway). `lanes help` lists every setting.
   per kind of work, not a default.
 - **Reasoning models can return nothing.** They may spend the whole answer
   limit on thinking. The helper reports "no answer text": raise
-  `--max-tokens`.
-- **The local model is not a tool user.** A model that was not trained for
-  tool calls will not drive an agent. Use it for text in, text out.
+  `--max-tokens`, or pass `--no-think` on the local lane. qwen3.5-9b
+  ignores `/no_think` and keeps thinking.
+- **The local lane is text in, text out.** qwen3-14b can call a tool in a
+  single test request, but the helper sends no tools and a local agent has
+  not been tested. Use the lane for text jobs.
 - **The gateway pads the prompt token count.** 9Router 0.5.123 reports
   2,000 more prompt tokens than the local model received. The prompt itself
   is not changed: the same text sent to LM Studio directly and through the
@@ -152,7 +171,7 @@ gateway). `lanes help` lists every setting.
 
 ## Routing table
 
-Measured on 2026-12-11 with four fixed text jobs (summarise 2,000 words in
+Measured on 2026-12-11 and 2026-12-12 with four fixed text jobs (summarise 2,000 words in
 exactly five bullets, sort 12 messages into four labels, pull an invoice into
 JSON, write a three-sentence status summary), graded by script, two tries at
 most. Re-measure when a combo or the loaded model changes: these results
@@ -160,15 +179,18 @@ describe the models, not the lane names.
 
 | Lane | Model that answered | Passed | Time per job | Failed on |
 |---|---|---|---|---|
-| `local` | qwen2.5-coder-14b-instruct (Q4_K_M, 16k context) | 2 of 4 | 1 to 4 s | both summaries: three bullets where five were asked, "9 of 10" for 8 of 9 |
+| `local` | qwen3-14b, thinking on (16k context) | 4 of 4 | 11 to 26 s | nothing (one summary needed the 2048 limit) |
+| `local` | qwen3-14b, `--no-think` | 3 of 4 | 2 to 7 s | status summary: "one of eight" for 8 of 9 |
+| `local` (before) | qwen2.5-coder-14b-instruct (Q4_K_M, 16k context) | 2 of 4 | 1 to 4 s | both summaries: three bullets where five were asked, "9 of 10" for 8 of 9 |
 | `fast` | mimo-v2.6-flash-free | 4 of 4 | 4 to 20 s | nothing |
 | `blitz` | mimo-v2.6-flash-free | 4 of 4 | 2 to 17 s | nothing |
 
 | Kind of work | Send it to | Why |
 |---|---|---|
-| Sort into labels, pull fields into JSON | `local` | exact on both jobs, fastest, and the text stays on the machine |
+| Sort into labels, pull fields into JSON | `local --no-think` | exact, fast, and the text stays on the machine |
+| Plain summaries of private or internal material | `local --no-think` | right format, and the text stays on the machine |
+| Status write-ups and anything with counts, private material | `local` (thinking on) | right counts; slower |
 | Summaries and status write-ups of public or made-up material | `fast` or `blitz` | right counts and right format on the first try |
-| Summaries of private or internal material | your own model | the local model miscounts and bends format rules; hosted lanes must not see it |
 | Anything that needs tools (driving an agent) | your own model | see "Hosted combos are not agent brains" below |
 | Judgment, real coding, anything behind an approval | your own model | a lane's answer is a draft |
 
