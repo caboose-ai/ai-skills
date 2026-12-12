@@ -17,6 +17,13 @@ A path prefix selects a scenario, so one server can play several states:
   /two/api/v0/models      LM Studio with models m1 and m2 both loaded
   /v1/models              gateway with combos fast, blitz and local
   /nolanes/v1/models      gateway that lists no combos
+  /keyed/v1/models        gateway that answers 401 unless the key is sent
+                          (also /keyed/api/version and /keyed/v1/chat/...)
+
+Every GET is appended to LOGFILE.gets as one JSON line with its path and
+whether it carried any Authorization header and the right key. GETs are kept
+apart so that LOGFILE still counts prompts only. MOCK_HOST sets the address
+to listen on, default 127.0.0.1.
 
 A marker word in the prompt selects the answer of POST /v1/chat/completions:
 MOCK_LENGTH, MOCK_EMPTY, MOCK_500, MOCK_NOTJSON, MOCK_PARTS, MOCK_SLOW,
@@ -92,7 +99,17 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return self.path[: -len(suffix)].strip("/")
 
+    def auth_ok(self):
+        return self.headers.get("Authorization", "") == "Bearer " + KEY and KEY != ""
+
     def do_GET(self):
+        with open(LOGFILE + ".gets", "a") as log:
+            log.write(json.dumps({"path": self.path, "auth_ok": self.auth_ok(),
+                                  "auth_any": self.headers.get("Authorization") is not None}) + "\n")
+        keyed = self.path.startswith("/keyed/")
+        if keyed and not self.auth_ok():
+            return self.send_json(401, {"error": {"message": "Missing API key",
+                                                  "type": "authentication_error"}})
         s = self.scenario("/v1/models")
         if s is not None:
             return self.send_json(200, router_models(with_combos=(s != "nolanes")))
@@ -106,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length)
-        auth_ok = self.headers.get("Authorization", "") == "Bearer " + KEY and KEY != ""
+        auth_ok = self.auth_ok()
         try:
             body = json.loads(raw)
         except ValueError:
@@ -156,7 +173,7 @@ def main():
     if len(sys.argv) != 3:
         sys.exit("usage: mock_gateway.py PORTFILE LOGFILE")
     portfile, LOGFILE = sys.argv[1], sys.argv[2]
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = ThreadingHTTPServer((os.environ.get("MOCK_HOST", "127.0.0.1"), 0), Handler)
     with open(portfile, "w") as f:
         f.write(str(server.server_address[1]))
     server.serve_forever()

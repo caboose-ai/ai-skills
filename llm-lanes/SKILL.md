@@ -100,7 +100,10 @@ gateway). `lanes help` lists every setting.
   model server and the answer is about the wrong text.
 - Size is estimated at 3 bytes per token, which errs on the large side for
   English and for code. The limit is the context, less the answer
-  (`--max-tokens`), less 512 spare.
+  (`--max-tokens`), less spare room: 512 on the local lane
+  (`LANES_MARGIN_TOKENS`) and 1024 on hosted lanes
+  (`LANES_HOSTED_MARGIN_TOKENS`), because hosted providers add a prefix of
+  their own (see "Checking the answer").
 - When it does not fit: split by section, ask per part, then ask once more
   over the partial answers. Do not raise the context.
 - Material above 8 MB in total (`LANES_MAX_INPUT_BYTES`) is refused before
@@ -136,8 +139,12 @@ gateway). `lanes help` lists every setting.
   gateway upgrade.
 - **A hosted provider can add its own prefix.** For the same text, hosted
   prompt counts ran about 700 tokens above the local model's, and the
-  provider reported about 700 tokens as cached. Budget for it on small
-  prompts.
+  provider reported about 700 tokens as cached. The helper keeps 1024
+  tokens spare on hosted lanes for it.
+- **A gateway that requires a key.** `lanes check` sends the key with its
+  model-list request, so a gateway that enforces keys still shows as up.
+  It sends it only over https or to this machine, never to LM Studio. A 401
+  or 403 is reported as a key problem, not as the gateway being down.
 - **A half-upgraded GPU driver.** If the driver packages were updated and
   the machine was not restarted, the running model keeps the GPU only
   until its server restarts. `lanes check` still shows it as loaded; expect
