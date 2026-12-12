@@ -22,6 +22,9 @@ scripts/lanes ask fast --non-sensitive --file README.md "Summarise this in five 
 - `lanes ask <lane>` sends one prompt and prints the answer. It refuses,
   before sending, a prompt that does not fit the lane, a hosted lane without
   `--non-sensitive`, and text that looks like a credential.
+- `--no-think` (local lane only) asks a Qwen3 model to skip its thinking
+  step: much faster, a little less careful with counts. The local answer
+  limit is 2048 tokens by default, 1024 with `--no-think`.
 - The local lane only uses the model that is already loaded. The helper
   never loads, unloads or configures a model. When more than one is loaded,
   `LANES_LOCAL_MODEL` names the one to use.

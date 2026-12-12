@@ -29,7 +29,7 @@ set +x +v
 set -u
 set -o pipefail
 
-VERSION=0.1.1
+VERSION=0.2.0
 PROG=lanes
 
 ROUTER_URL=${LANES_ROUTER_URL:-http://127.0.0.1:20128}
@@ -53,7 +53,12 @@ LMSTUDIO_URL=${LMSTUDIO_URL%/}
 # the disk.
 MAX_INPUT_BYTES=${LANES_MAX_INPUT_BYTES:-8388608}
 
-LOCAL_MAX_TOKENS=1024
+# A reasoning model (qwen3) thinks before it answers and needs the room;
+# with --no-think the answer alone fits in the smaller limit.
+LOCAL_MAX_TOKENS=2048
+LOCAL_NO_THINK_MAX_TOKENS=1024
+# Qwen's documented soft switch: it skips the thinking step for this turn.
+NO_THINK_SWITCH=/no_think
 HOSTED_MAX_TOKENS=4096
 DEFAULT_TEMPERATURE=0.2
 DEFAULT_TIMEOUT=300
@@ -105,7 +110,12 @@ Options for ask:
   --file PATH        add a text file as material (repeatable)
   --stdin            add standard input as material
   --system TEXT      system message
-  --max-tokens N     limit on the answer (default: local $LOCAL_MAX_TOKENS, hosted $HOSTED_MAX_TOKENS)
+  --max-tokens N     limit on the answer (default: local $LOCAL_MAX_TOKENS, or
+                     $LOCAL_NO_THINK_MAX_TOKENS with --no-think; hosted $HOSTED_MAX_TOKENS)
+  --no-think         local lane only: ask the model to answer without its
+                     thinking step (adds $NO_THINK_SWITCH). Faster; use it for
+                     sorting, extraction and plain summaries, not for jobs
+                     that count, compare or check facts
   --temperature T    0 to 2 (default $DEFAULT_TEMPERATURE), or the word "default" to
                      send none and let the lane decide
   --timeout SEC      give up after this long (default $DEFAULT_TIMEOUT)
@@ -419,7 +429,7 @@ scan_for_secrets() {
 
 cmd_ask() {
   local lane='' system='' max_tokens='' temperature=$DEFAULT_TEMPERATURE timeout=$DEFAULT_TIMEOUT
-  local nonsensitive=false json=false dry=false use_stdin=false
+  local nonsensitive=false json=false dry=false use_stdin=false no_think=false
   local instruction='' nfiles=0 f label what
   local files=()
 
@@ -460,6 +470,7 @@ cmd_ask() {
         shift
         ;;
       --non-sensitive) nonsensitive=true ;;
+      --no-think) no_think=true ;;
       --json) json=true ;;
       --dry-run) dry=true ;;
       -h | --help) usage; exit 0 ;;
@@ -485,8 +496,17 @@ cmd_ask() {
   fi
   [ -n "$kind" ] || usage_error "ask: unknown lane '$lane' (lanes: local, $HOSTED_LANES)"
 
+  if $no_think && [ "$kind" != local ]; then
+    usage_error "--no-think is for the local lane only: hosted lanes do not use that switch"
+  fi
   if [ -z "$max_tokens" ]; then
-    if [ "$kind" = local ]; then max_tokens=$LOCAL_MAX_TOKENS; else max_tokens=$HOSTED_MAX_TOKENS; fi
+    if [ "$kind" = hosted ]; then
+      max_tokens=$HOSTED_MAX_TOKENS
+    elif $no_think; then
+      max_tokens=$LOCAL_NO_THINK_MAX_TOKENS
+    else
+      max_tokens=$LOCAL_MAX_TOKENS
+    fi
   fi
   { is_uint "$max_tokens" && [ "$max_tokens" -gt 0 ]; } || usage_error "--max-tokens must be a whole number above 0"
   { is_uint "$timeout" && [ "$timeout" -gt 0 ]; } || usage_error "--timeout must be a whole number of seconds above 0"
@@ -533,6 +553,14 @@ cmd_ask() {
   if [ -n "$instruction" ]; then
     printf '%s\n' "$instruction" >>"$TMP/user.txt"
     scan_for_secrets "$TMP/user.txt" "the instruction"
+  fi
+  # The switch goes right after the task, wherever the task is.
+  if $no_think; then
+    if [ -n "$instruction" ]; then
+      printf '%s\n' "$instruction $NO_THINK_SWITCH" >"$TMP/user.txt"
+    else
+      printf '%s' "$system $NO_THINK_SWITCH" >"$TMP/system.txt"
+    fi
   fi
   local size total=0
   if $use_stdin; then
@@ -652,7 +680,7 @@ cmd_ask() {
   completion_tokens=$(jq -r '.usage.completion_tokens // "?"' "$TMP/answer.json")
 
   if ! grep -q '[^[:space:]]' "$TMP/content.txt"; then
-    die "lane '$lane' returned no answer text (finish: $finish, $completion_tokens answer tokens). A reasoning model can spend the whole limit on thinking: raise --max-tokens."
+    die "lane '$lane' returned no answer text (finish: $finish, $completion_tokens answer tokens). A reasoning model can spend the whole limit on thinking: raise --max-tokens$([ "$kind" = local ] && ! $no_think && printf ', or pass --no-think')."
   fi
 
   if $json; then
