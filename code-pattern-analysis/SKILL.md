@@ -1,6 +1,7 @@
 ---
 name: code-pattern-analysis
 description: Analyze code patterns and conventions in a repository, report on them with do's and don'ts, and produce a concise rules file plus CLAUDE.md patch. Supports optional subdirectory scoping. Dispatches parallel specialist agents for naming, structure, imports, error handling, API design, and state/data patterns. Pauses to ask the user when conflicting patterns are found.
+license: MIT
 ---
 
 # Code Pattern Analysis

@@ -1,6 +1,7 @@
 ---
 name: go-htmx-feature
 description: Use when adding or changing a screen, form, route, or persisted field in a stdlib-only Go + html/template + HTMX app that keeps its data in a single JSON state file (the caboose-ai house layout used by caboose-fit, moto-edit, ff). Covers store schema + migration, handlers, templates, phone-first CSS, tests, and Go pre-push checks.
+license: MIT
 ---
 
 # Go + HTMX Feature

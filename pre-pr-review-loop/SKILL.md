@@ -1,6 +1,7 @@
 ---
 name: pre-pr-review-loop
 description: Use when preparing to push, publish, open, update, or mark ready a pull request after local code changes, especially when the user says pr, open pr, ship, push this, or yeet.
+license: MIT
 ---
 
 # Pre PR Review Loop

@@ -1,6 +1,7 @@
 ---
 name: homelab-architecture-auditor
 description: Use when auditing caboose-ai.io homelab architecture consistency across service manifests, Docker Compose, Authentik SSO providers, dashboard inclusion, smoke tests, docs, and automation guardrails.
+license: MIT
 ---
 
 # Homelab Architecture Auditor
