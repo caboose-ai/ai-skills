@@ -1,5 +1,9 @@
 # AI Skills
 
+<!-- badges:start -->
+[![license](https://img.shields.io/github/license/caboose-ai/ai-skills)](https://github.com/caboose-ai/ai-skills/blob/main/LICENSE)
+<!-- badges:end -->
+
 Reusable Claude/Codex skills published from `caboose-ai/ai-skills`.
 
 Each top-level directory is both a standalone skill bundle and a Claude Code plugin source. Skill-specific documentation lives inside the skill folder.
