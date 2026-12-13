@@ -1,6 +1,7 @@
 ---
 name: phone-width-verify
 description: Use when a change to a server-rendered web app needs to be seen working in a real browser at phone width, or when asked to run, screenshot, or visually check an app on mobile. Starts the app locally, signs in if needed, screenshots pages at 390px in light and dark mode, and flags horizontal overflow.
+license: MIT
 ---
 
 # Phone Width Verify

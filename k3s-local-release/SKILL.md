@@ -1,6 +1,7 @@
 ---
 name: k3s-local-release
 description: Use when releasing, deploying, bumping the version of, or rolling back a single-binary app that ships to a single-node k3s cluster through a node-local registry (localhost:5000) with a deploy/build.sh and a checked-in manifest, as caboose-ai apps do.
+license: MIT
 ---
 
 # k3s Local-Registry Release

@@ -1,6 +1,7 @@
 ---
 name: session-start-git-triage
 description: Use when starting or resuming work in a Git repository where status may contain untracked, modified, staged, stashed, ahead/behind, or unpushed changes and the agent needs to decide the next safe action.
+license: MIT
 ---
 
 # Session Start Git Triage

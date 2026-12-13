@@ -1,6 +1,7 @@
 ---
 name: op-secrets-flow
 description: Use whenever a task needs an API key, token, client secret or password that lives in 1Password (an app's BNET_*, SimpleFIN, Battle.net, registry or provider credential), including creating a Kubernetes Secret, running a CLI against a live API, or wiring a systemd timer. Covers the op CLI session-file flow on a box with no 1Password desktop app, .env.op reference files, op run, and the mistakes that silently create empty secrets. Never read, print, log or paste a secret value.
+license: MIT
 ---
 
 # 1Password secrets flow

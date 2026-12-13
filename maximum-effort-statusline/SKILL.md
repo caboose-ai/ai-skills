@@ -1,6 +1,7 @@
 ---
 name: maximum-effort-statusline
 description: Powerline-style Claude Code status bar with dynamic segments (directory, model, context %, lines +/-, cost, git, usage pace) and a rotating quips easter egg at xhigh/max effort
+license: MIT
 ---
 
 # Maximum Effort Status Line

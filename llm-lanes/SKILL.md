@@ -1,6 +1,7 @@
 ---
 name: llm-lanes
 description: Use when a chore does not need the model you are running on (summarising, classifying, extracting fields to JSON, condensing long text or logs) on a machine that has a 9Router gateway and LM Studio. Covers which lane fits which work (the local GPU model, hosted combos, your own model), the lanes helper (lanes check, lanes ask), size limits, and what must never be sent to a hosted model.
+license: MIT
 ---
 
 # LLM lanes

@@ -1,6 +1,7 @@
 ---
 name: repo-agent-guidance-generator
 description: Use when asked to crawl a repository and generate agentic coding guidance, AGENTS.md proposals, nested guidance candidates, or compatibility pointer files for coding agents. Coordinates read-only repo inventory, parallel specialist reviews, and synthesis into proposed guidance artifacts while avoiding secrets and source-code changes.
+license: MIT
 ---
 
 # Repo Agent Guidance Generator
