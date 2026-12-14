@@ -15,7 +15,8 @@ A path prefix selects a scenario, so one server can play several states:
   /ghost/api/v0/models    LM Studio with a model the gateway does not list
   /noctx/api/v0/models    LM Studio with a loaded model and no context size
   /two/api/v0/models      LM Studio with models m1 and m2 both loaded
-  /v1/models              gateway with combos fast, blitz and local
+  /v1/models              gateway with combos fast, blitz, pass and local
+  /nopass/v1/models       gateway with combos fast, blitz and local (no pass)
   /nolanes/v1/models      gateway that lists no combos
   /keyed/v1/models        gateway that answers 401 unless the key is sent
                           (also /keyed/api/version and /keyed/v1/chat/...)
@@ -27,7 +28,8 @@ to listen on, default 127.0.0.1.
 
 A marker word in the prompt selects the answer of POST /v1/chat/completions:
 MOCK_LENGTH, MOCK_EMPTY, MOCK_500, MOCK_NOTJSON, MOCK_PARTS, MOCK_SLOW,
-MOCK_BIGPROMPT. Anything else gets a normal answer.
+MOCK_BIGPROMPT, MOCK_WRAPPED (reply wrapped in {"data": ..., "success": true}),
+MOCK_WRAPPED_ERR (wrapped error, no choices inside). Anything else gets a normal answer.
 """
 import json
 import os
@@ -39,7 +41,7 @@ KEY = os.environ.get("MOCK_KEY", "")
 LOGFILE = None
 
 
-def router_models(with_combos=True):
+def router_models(with_combos=True, with_pass=True):
     data = []
     if with_combos:
         data += [
@@ -47,6 +49,8 @@ def router_models(with_combos=True):
             {"id": "local", "object": "model", "owned_by": "combo", "context_length": 1000000},
             {"id": "blitz", "object": "model", "owned_by": "combo", "context_length": 64000},
         ]
+    if with_combos and with_pass:
+        data.append({"id": "pass", "object": "model", "owned_by": "combo", "context_length": 32000})
     data += [
         {"id": "local/m1", "object": "model", "owned_by": "local", "context_length": 1000000},
         {"id": "local/m2", "object": "model", "owned_by": "local", "context_length": 262144},
@@ -112,7 +116,8 @@ class Handler(BaseHTTPRequestHandler):
                                                   "type": "authentication_error"}})
         s = self.scenario("/v1/models")
         if s is not None:
-            return self.send_json(200, router_models(with_combos=(s != "nolanes")))
+            return self.send_json(200, router_models(with_combos=(s != "nolanes"),
+                                            with_pass=(s != "nopass")))
         if self.scenario("/api/version") is not None:
             return self.send_json(200, {"currentVersion": "9.9.9"})
         s = self.scenario("/api/v0/models")
@@ -159,13 +164,19 @@ class Handler(BaseHTTPRequestHandler):
             content = [{"type": "text", "text": "part one, "}, {"type": "text", "text": "part two"}]
         if "MOCK_BIGPROMPT" in user:
             prompt_tokens = 999999
-        self.send_json(200, {
+        if "MOCK_WRAPPED_ERR" in user:
+            return self.send_json(200, {"data": {"error": {"message": "wrapped upstream failure"}},
+                                        "success": False})
+        reply = {
             "id": "mock", "object": "chat.completion", "model": "upstream/" + str(body.get("model")),
             "choices": [{"index": 0, "finish_reason": finish,
                          "message": {"role": "assistant", "content": content}}],
             "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 5,
                       "total_tokens": prompt_tokens + 5},
-        })
+        }
+        if "MOCK_WRAPPED" in user:
+            reply = {"data": reply, "success": True, "object": "chat.completion", "created": 1797225677}
+        self.send_json(200, reply)
 
 
 def main():
