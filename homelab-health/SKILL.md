@@ -101,7 +101,6 @@ Three levels. The verdict is the worst level present.
   not active
 - a firing alert with `severity="critical"`, or a scrape target down
 - root disk above 90%
-- a failed job in `kube_job_status_failed`
 
 **Needs attention** (amber): working, but worth a look today.
 - pod restarts in the last 24h not explained by a node reboot
@@ -110,7 +109,10 @@ Three levels. The verdict is the worst level present.
 - an error message that repeats 5 or more times in 24h after noise is removed
 - Paperclip failed runs in the last 24h, pending approvals, or blocked tasks
 - org brain `stale: true`
-- a dash `attention` item with level `warn` or worse, or a drifted manifest
+- a job in `kube_job_status_failed` (the metric keeps old failures while the
+  job object exists, so check its last run before calling it current)
+- a dash `attention` note for a drifted cluster manifest or a repo with no
+  remote (uncommitted or unpushed work is Info)
 - a `box_status` source that is off, missing, or older than 10 minutes
 - a host service that is inactive and not restartable whose journal ends in a
   clean `Stopped` line: say it looks stopped on purpose and ask whether it was
