@@ -3,16 +3,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Homelab health</title>
 <meta name="claude:search" content="A health report for a small home server cluster. It opens with a one-line verdict on a coloured panel, then lists what needs attention, the state of each app and host service, cluster figures, scheduled jobs, log errors, agents and repos. Black and white with one colour field, like a status page or an ops morning report.">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0b0b);--ink:light-dark(#0b0b0b,#f2f2f2);--mute:light-dark(#5a5a5a,#a8a8a8);--line:light-dark(#e3e3e3,#262626);--field:#b8f5d0;--warn:light-dark(#8a5200,#ffc46b);--bad:light-dark(#b3261e,#ff8a80);--ok:light-dark(#0f7a3d,#b8f5d0)}
+:root{--sans:system-ui,-apple-system,"Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color-scheme:light dark;--bg:light-dark(#fff,#0b0b0b);--ink:light-dark(#0b0b0b,#f2f2f2);--mute:light-dark(#5a5a5a,#a8a8a8);--line:light-dark(#e3e3e3,#262626);--field:#b8f5d0;--warn:light-dark(#8a5200,#ffc46b);--bad:light-dark(#b3261e,#ff8a80);--ok:light-dark(#0f7a3d,#b8f5d0)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 body[data-level=attention]{--field:#ffd84a}body[data-level=down]{--field:#ff8a80}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:72px}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
-h1,h2,.big,.n,.att b,.app b{font-family:"Space Grotesk",Inter,sans-serif}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans);font-variant-numeric:tabular-nums;overflow-x:clip}
+h1,h2,.big,.n{letter-spacing:-.02em}
 h1,h2{line-height:1.05;margin:0}
 h1{font-size:clamp(32px,5vw,52px)}
 h2{font-size:clamp(22px,3vw,28px);margin-bottom:14px}
@@ -30,7 +28,7 @@ h3{font-size:18px;margin:0 0 10px}
 .att li{border-top:1px solid var(--line);padding-top:12px}
 .att b{display:block;font-size:19px}
 .att span,.att em{display:block;color:var(--mute)}.att em{font-style:normal;color:var(--ink);margin-top:4px}
-.tag{display:inline-block;font:600 13px Inter,sans-serif;border:1.5px solid currentColor;border-radius:99px;padding:0 8px;margin-right:6px;vertical-align:2px}
+.tag{display:inline-block;font:600 13px var(--sans);border:1.5px solid currentColor;border-radius:99px;padding:0 8px;margin-right:6px;vertical-align:2px}
 .attention{color:var(--warn)}.down{color:var(--bad)}.info{color:var(--mute)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:10px}
 .app{border:1px solid var(--line);border-radius:10px;padding:12px 14px}
