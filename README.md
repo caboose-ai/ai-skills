@@ -32,6 +32,7 @@ claude plugin install phone-width-verify@caboose-ai-skills
 claude plugin install k3s-local-release@caboose-ai-skills
 claude plugin install op-secrets-flow@caboose-ai-skills
 claude plugin install llm-lanes@caboose-ai-skills
+claude plugin install homelab-health@caboose-ai-skills
 ```
 
 Plugin skills are namespaced by plugin, so `repo-agent-guidance-generator` exposes `/repo-agent-guidance-generator:repo-agent-guidance-generator`.
@@ -216,6 +217,22 @@ npx skills add caboose-ai/ai-skills@llm-lanes -g
 
 See [llm-lanes/README.md](llm-lanes/README.md) for details.
 
+### Homelab Health
+
+Read-only health check for the caboose-ai homelab through the caboose MCP. Reads dash, the systemd services, Prometheus, Loki, Paperclip and the org brain, sorts findings into Down, Needs attention and Info, and publishes one Claude artifact page with a one-line verdict first. Built for on-demand checks and a scheduled workday report.
+
+```bash
+claude plugin install homelab-health@caboose-ai-skills
+```
+
+Standalone skill install:
+
+```bash
+npx skills add caboose-ai/ai-skills@homelab-health -g
+```
+
+See [homelab-health/README.md](homelab-health/README.md) for details.
+
 ## Repository Layout
 
 - `.claude-plugin/marketplace.json`: Claude Code plugin marketplace catalog.
@@ -230,6 +247,7 @@ See [llm-lanes/README.md](llm-lanes/README.md) for details.
 - `k3s-local-release/`: release workflow for k3s apps on a node-local registry.
 - `op-secrets-flow/`: 1Password `op` CLI flow for secrets the agent never sees.
 - `llm-lanes/`: lanes for cheaper models behind 9Router and LM Studio, with the `lanes` helper and its tests.
+- `homelab-health/`: read-only homelab health check and report page through the caboose MCP.
 
 Each skill folder has a `SKILL.md`, a `README.md` and a `.claude-plugin/plugin.json`. Some also have `scripts/`, `tests/`, `references/`, `agents/` or `assets/`.
 
