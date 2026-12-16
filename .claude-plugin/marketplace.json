@@ -200,6 +200,25 @@
         "cost"
       ],
       "category": "devops"
+    },
+    {
+      "name": "homelab-health",
+      "source": "./homelab-health",
+      "description": "Read-only health check for the caboose-ai homelab through the caboose MCP: apps, host services, cluster metrics, logs, Paperclip agents and the org brain, judged and published as one report page with a one-line verdict first.",
+      "author": {
+        "name": "Caboose AI"
+      },
+      "homepage": "https://github.com/caboose-ai/ai-skills/tree/main/homelab-health",
+      "repository": "https://github.com/caboose-ai/ai-skills",
+      "license": "MIT",
+      "keywords": [
+        "homelab",
+        "health",
+        "k3s",
+        "monitoring",
+        "caboose"
+      ],
+      "category": "devops"
     }
   ]
 }
