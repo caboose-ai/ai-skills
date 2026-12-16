@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Homelab health</title>
+<meta name="claude:search" content="A health report for a small home server cluster. It opens with a one-line verdict on a coloured panel, then lists what needs attention, the state of each app and host service, cluster figures, scheduled jobs, log errors, agents and repos. Black and white with one colour field, like a status page or an ops morning report.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0b0b);--ink:light-dark(#0b0b0b,#f2f2f2);--mute:light-dark(#5a5a5a,#a8a8a8);--line:light-dark(#e3e3e3,#262626);--field:#b8f5d0;--warn:light-dark(#8a5200,#ffc46b);--bad:light-dark(#b3261e,#ff8a80);--ok:light-dark(#0f7a3d,#b8f5d0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+body[data-level=attention]{--field:#ffd84a}body[data-level=down]{--field:#ff8a80}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big,.n,.att b,.app b{font-family:"Space Grotesk",Inter,sans-serif}
+h1,h2{line-height:1.05;margin:0}
+h1{font-size:clamp(32px,5vw,52px)}
+h2{font-size:clamp(22px,3vw,28px);margin-bottom:14px}
+h3{font-size:18px;margin:0 0 10px}
+.band{padding-block:clamp(24px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:56vh}
+.field{background:var(--field);color:#0b0b0b;display:flex;flex-direction:column;justify-content:space-between;gap:24px}
+.field p{margin:0;font-size:17px;max-width:46ch}
+.when{font-size:14px;opacity:.8}
+.big{font-size:clamp(64px,12vw,140px);font-weight:700;line-height:1}
+.big small{font-size:.32em;font-weight:500;margin-left:.2em}
+.side{display:flex;flex-direction:column;gap:18px;justify-content:center}
+.att{list-style:none;margin:0;padding:0;display:grid;gap:14px}
+.att li{border-top:1px solid var(--line);padding-top:12px}
+.att b{display:block;font-size:19px}
+.att span,.att em{display:block;color:var(--mute)}.att em{font-style:normal;color:var(--ink);margin-top:4px}
+.tag{display:inline-block;font:600 13px Inter,sans-serif;border:1.5px solid currentColor;border-radius:99px;padding:0 8px;margin-right:6px;vertical-align:2px}
+.attention{color:var(--warn)}.down{color:var(--bad)}.info{color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:10px}
+.app{border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.app div{color:var(--mute);font-size:14px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#1fbf6a;margin-right:8px;vertical-align:middle}
+.dot.off{background:var(--mute)}.dot.bad{background:#e5484d}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:22px}
+.n{font-size:clamp(30px,4vw,42px);font-weight:700}
+.bar{height:8px;background:var(--line);border-radius:4px;margin:6px 0 4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ink)}
+.fig div:last-child,.mute{color:var(--mute)}
+.small{font-size:14px}
+.rows{display:grid;gap:8px}
+.row{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:15px}
+.row .bar{margin:0}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:clamp(24px,4vw,56px)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:14px}
+.list{margin:0;padding-left:1.1em}.list li{margin-bottom:6px}
+.nav{display:flex;gap:18px;overflow-x:auto;padding-block:12px;border-bottom:1px solid var(--line);font-size:15px;white-space:nowrap}
+.nav a{color:var(--ink);text-decoration:none;font-weight:600;flex:none}
+@media(max-width:760px){.hero{grid-template-columns:minmax(0,1fr);min-height:0}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}.row{grid-template-columns:minmax(0,7em) minmax(0,1fr) auto}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<section class="hero">
+ <div class="band field">
+  <div class="when" id="when"></div>
+  <div><div class="big" id="fig"></div><h1 id="verdict"></h1></div>
+  <p id="summary"></p>
+ </div>
+ <div class="band side"><h2 id="atth">Needs attention</h2><ul class="att" id="att"></ul></div>
+</section>
+<nav class="band nav"><a href="#apps">Apps</a><a href="#services">Host services</a><a href="#cluster">Cluster</a><a href="#logs">Logs</a><a href="#agents">Agents</a><a href="#repos">Repos</a><a href="#sources">Sources</a></nav>
+<section class="band" id="apps"><div class="wrap"><h2 id="appsh"></h2><div class="grid" id="appgrid"></div><p class="mute small" id="appsnote"></p></div></section>
+<section class="band" id="services"><div class="wrap"><h2 id="svch"></h2>
+ <table class="stack"><thead><tr><th>Unit</th><th>State</th><th>Since</th><th>Restarts</th><th>Note</th></tr></thead><tbody id="svc"></tbody></table></div></section>
+<section class="band" id="cluster"><div class="wrap"><h2 id="clh"></h2><div class="figs" id="figs"></div>
+ <div class="two" style="margin-top:36px">
+  <div><h3>Memory by namespace</h3><div class="rows" id="mem"></div></div>
+  <div><h3>Container restarts, last 7 days</h3><div class="rows" id="rst"></div><p class="mute small" id="rstnote"></p></div>
+ </div>
+ <h3 style="margin-top:32px">Scheduled jobs</h3>
+ <table class="stack"><thead><tr><th>Job</th><th>Runs</th><th>Last run</th><th>State</th></tr></thead><tbody id="cron"></tbody></table>
+ <p class="mute small" id="clnote"></p></div></section>
+<section class="band" id="logs"><div class="wrap"><h2>Logs, last 24 hours</h2>
+ <table class="stack"><thead><tr><th>Where</th><th>What</th><th>When</th><th>Level</th></tr></thead><tbody id="log"></tbody></table>
+ <p class="mute small" id="lognote"></p></div></section>
+<section class="band" id="agents"><div class="wrap two">
+ <div><h2 id="agh"></h2><ul class="list" id="ag"></ul></div>
+ <div><h2 id="brh"></h2><ul class="list" id="br"></ul></div></div></section>
+<section class="band" id="repos"><div class="wrap"><h2 id="reph"></h2><ul class="list" id="rep"></ul></div></section>
+<section class="band" id="sources"><div class="wrap"><h2>Sources</h2><p class="mute" id="src"></p></div></section>
+
+<!-- Each run replaces only the JSON inside this tag. -->
+<script type="application/json" id="data">
+{"read_at":"","level":"healthy","verdict":"","summary":"","figure":{"value":"","label":""},
+ "attention":[],"apps_heading":"","apps":[],"apps_note":"",
+ "services_heading":"","services":[],
+ "cluster_heading":"","figures":[],"memory_mib":[],"restarts_7d":[],"restarts_note":"","cron":[],"cluster_note":"",
+ "logs":[],"logs_note":"",
+ "agents_heading":"","agents":[],"brain_heading":"","brain":[],
+ "repos_heading":"","repos":[],"sources":"",
+ "attention_keys":[]}
+</script>
+<script>{
+const D=JSON.parse(document.getElementById('data').textContent);
+const e=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const $=id=>document.getElementById(id),T=(id,s)=>{$(id).textContent=s??''},H=(id,s)=>{$(id).innerHTML=s};
+const L={down:'Down',attention:'Attention',info:'Info'};
+document.body.dataset.level=D.level;
+T('when','Read '+D.read_at+' from the caboose MCP');
+H('fig',e(D.figure.value)+'<small>'+e(D.figure.label)+'</small>');
+T('verdict',D.verdict);T('summary',D.summary);
+H('att',D.attention.length?D.attention.map(a=>`<li><b><span class="tag ${e(a.level)}">${e(L[a.level]||a.level)}</span>${e(a.title)}</b><span>${e(a.detail)}</span>${a.next?`<em>${e(a.next)}</em>`:''}</li>`).join(''):'<li><b>Nothing needs you</b></li>');
+T('appsh',D.apps_heading);T('appsnote',D.apps_note);
+H('appgrid',D.apps.map(a=>`<div class="app"><b><span class="dot${a.up?'':' bad'}"></span>${e(a.name)}</b><div>${e(a.note)}</div></div>`).join(''));
+T('svch',D.services_heading);
+H('svc',D.services.map(s=>`<tr><td><span class="dot${s.ok?'':' off'}"></span>${e(s.unit)}</td><td class="${s.ok?'':'attention'}">${e(s.state)}</td><td>${e(s.since)}</td><td>${e(s.restarts)}</td><td>${e(s.note)}</td></tr>`).join(''));
+T('clh',D.cluster_heading);T('rstnote',D.restarts_note);T('clnote',D.cluster_note);
+H('figs',D.figures.map(f=>`<div class="fig"><div class="n">${e(f.value)}</div>${f.pct==null?'':`<div class="bar"><i style="width:${Math.min(100,Math.max(0,+f.pct||0))}%"></i></div>`}<div>${e(f.label)}</div></div>`).join(''));
+const rows=(id,d,u)=>{const m=Math.max(1,...d.map(x=>+x[1]||0));H(id,d.map(([k,v])=>`<div class="row"><span>${e(k)}</span><div class="bar"><i style="width:${(+v||0)/m*100}%"></i></div><span>${e(v)}${e(u)}</span></div>`).join(''))};
+rows('mem',D.memory_mib,' MiB');rows('rst',D.restarts_7d,'');
+H('cron',D.cron.map(c=>`<tr><td>${e(c.name)}</td><td>${e(c.runs)}</td><td>${e(c.last)}</td><td class="${c.ok?'':'attention'}">${c.ok?'On time':'Late or failed'}</td></tr>`).join(''));
+H('log',D.logs.map(l=>`<tr><td>${e(l.where)}</td><td>${e(l.what)}</td><td>${e(l.when)}</td><td class="${e(l.level)}">${e(L[l.level]||l.level)}</td></tr>`).join(''));
+T('lognote',D.logs_note);
+const ul=(h,id,t,xs)=>{T(h,t);H(id,xs.map(x=>`<li>${e(x)}</li>`).join(''))};
+ul('agh','ag',D.agents_heading,D.agents);ul('brh','br',D.brain_heading,D.brain);ul('reph','rep',D.repos_heading,D.repos);
+T('src',D.sources);
+}</script>
+</body></html>

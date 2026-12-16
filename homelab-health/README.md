@@ -28,5 +28,12 @@ publish artifact pages for the report.
   `discord_send_message`, and never asks `box_status` to refresh.
 - The thresholds, PromQL checks, log query and known noise are in
   [SKILL.md](SKILL.md). Change them there when the box changes.
+- Every run builds the page from the same template, so it always looks the
+  same: [references/report-template.html](references/report-template.html)
+  takes one JSON file of results, and
+  [scripts/fill_report.py](scripts/fill_report.py) checks that file and writes
+  it into the template (Python 3, standard library only).
+- `logs_query` answers are cut at about 32 KB, so the skill re-runs the log
+  query with known patterns excluded until nothing is hidden.
 - A scheduled run updates the page every time but only posts when something
-  is down or a new item needs attention.
+  is down or a new item needs attention since the last page.
