@@ -29,7 +29,7 @@ set +x +v
 set -u
 set -o pipefail
 
-VERSION=0.2.1
+VERSION=0.2.2
 PROG=lanes
 
 ROUTER_URL=${LANES_ROUTER_URL:-http://127.0.0.1:20128}
