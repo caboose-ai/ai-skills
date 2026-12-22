@@ -19,7 +19,6 @@ it before you use it, and you stay responsible for what you hand over.
 | your own model | the model this agent runs on | judgment, real coding, anything behind an approval, anything you cannot check cheaply | bulk reading you could hand off |
 | `local` | the one model LM Studio has loaded on the GPU | private or internal text; small, bounded jobs whose answer has a shape you can check (labels, fields) | tool use, long inputs, exact summaries, anything that needs a second model loaded |
 | `fast`, `blitz` | hosted model groups ("combos") on the gateway | bulk chores and summaries of material that is already public or made up | private code, personal data, internal names and addresses, credentials, anything that needs tools |
-| `pass` | a hosted lane on a flat-rate subscription plan, when the gateway has a combo of that name | the same jobs as `fast` and `blitz` | the same as `fast` and `blitz`; `lanes check` shows it as not ready when the gateway has no such combo |
 
 Every lane is reached through the gateway (9Router, `127.0.0.1:20128` by
 default), so its usage page shows all requests in one place. The gateway
@@ -28,7 +27,7 @@ refuses requests without a key.
 ## Rules
 
 1. **Hosted lanes only see public or made-up material.** If you would not
-   paste it into a public issue, it does not go to `fast`, `blitz` or `pass`. The
+   paste it into a public issue, it does not go to `fast` or `blitz`. The
    helper makes you say so with `--non-sensitive`.
 2. **No credentials on any lane.** The helper refuses the obvious shapes
    (private key blocks, GitHub, Anthropic, OpenAI, AWS, Slack and Google
