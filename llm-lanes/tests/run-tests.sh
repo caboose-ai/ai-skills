@@ -120,7 +120,7 @@ lanes ask
 t "ask without a lane is a usage error" rc_is 2
 lanes ask nowhere hello
 t "an unknown lane is a usage error" rc_is 2
-t "an unknown lane names the lanes" err_has "local, fast blitz pass"
+t "an unknown lane names the lanes" err_has "local, fast blitz"
 lanes ask local
 t "ask with nothing to send is a usage error" rc_is 2
 lanes ask local --max-tokens abc hi
@@ -155,9 +155,9 @@ t "check does not print the key (stdout)" out_lacks "$KEY"
 t "check does not print the key (stderr)" err_lacks "$KEY"
 lanes check --json
 t "check --json exits 0" rc_is 0
-t "check --json is valid and complete" out_jq '.ok == true and (.lanes | length) == 4 and .key.set == true and .router.version == "9.9.9"'
+t "check --json is valid and complete" out_jq '.ok == true and (.lanes | length) == 3 and .key.set == true and .router.version == "9.9.9"'
 t "check --json resolves the local lane" out_jq '.lanes[0].name == "local" and .lanes[0].model == "local/m1" and .lanes[0].context == 4096 and .lanes[0].gateway_context == 1000000'
-t "check --json reads hosted contexts" out_jq '.lanes[1].context == 128000 and .lanes[2].context == 64000 and .lanes[3].name == "pass" and .lanes[3].context == 32000'
+t "check --json reads hosted contexts" out_jq '.lanes[1].context == 128000 and .lanes[2].context == 64000'
 t "check --json ignores loaded embedding models" out_jq '(.lmstudio.loaded | length) == 1'
 t "check --json does not print the key" out_lacks "$KEY"
 lanes NINEROUTER_API_KEY= check
@@ -192,11 +192,11 @@ lanes LANES_LOCAL_MODEL=m1 check
 t "LANES_LOCAL_MODEL may name the only loaded model" rc_is 0
 lanes LANES_ROUTER_URL=$BASE/nolanes check
 t "check reports a combo the gateway does not list" out_has "the gateway does not list fast"
-lanes LANES_ROUTER_URL=$BASE/nopass check
-t "check exits 1 when the gateway has no pass combo" rc_is 1
+lanes LANES_HOSTED="fast blitz pass" LANES_ROUTER_URL=$BASE/nopass check
+t "check exits 1 when a configured lane has no combo" rc_is 1
 t "check reports the missing pass combo" out_has "the gateway does not list pass"
 t "check still reports the other lanes ready" out_has "fast     ready"
-lanes LANES_ROUTER_URL=$BASE/nopass check --json
+lanes LANES_HOSTED="fast blitz pass" LANES_ROUTER_URL=$BASE/nopass check --json
 t "check --json marks only pass as not ready" out_jq '.ok == false and ([.lanes[] | select(.ready == false) | .name] == ["pass"]) and (.lanes | length) == 4'
 lanes LANES_HOSTED=fast check --json
 t "LANES_HOSTED changes the hosted lanes" out_jq '(.lanes | length) == 2'
@@ -382,8 +382,8 @@ t "a hosted lane works with --non-sensitive" rc_is 0
 t "the hosted lane sends the combo name and its defaults" req_jq '.body.model == "fast" and .body.max_tokens == 4096'
 lanes ask blitz --non-sensitive hello
 t "the second hosted lane works" req_jq '.body.model == "blitz"'
-lanes ask pass --non-sensitive hello
-t "the pass lane is a default hosted lane" req_jq '.body.model == "pass"'
+lanes LANES_HOSTED="fast blitz pass" ask pass --non-sensitive hello
+t "LANES_HOSTED adds a hosted lane" req_jq '.body.model == "pass"'
 lanes LANES_LMSTUDIO_URL=$DOWN ask fast --non-sensitive hi
 t "hosted lanes work while LM Studio is down" rc_is 0
 
@@ -391,7 +391,7 @@ echo "# wrapped replies"
 lanes ask fast --non-sensitive MOCK_WRAPPED
 t "a wrapped reply is read" rc_is 0
 t "a wrapped reply prints the answer" out_is "mock answer from fast"
-lanes ask pass --non-sensitive --json MOCK_WRAPPED
+lanes LANES_HOSTED="fast blitz pass" ask pass --non-sensitive --json MOCK_WRAPPED
 t "a wrapped reply with --json is read" out_jq '.content == "mock answer from pass" and .finish_reason == "stop" and .usage.completion_tokens == 5 and .served_by == "upstream/pass" and .lane == "pass"'
 lanes ask fast --non-sensitive MOCK_WRAPPED_ERR
 t "a wrapped error fails" rc_is 1

@@ -10,8 +10,6 @@
 #
 #   local         the model LM Studio has loaded on this machine's GPU
 #   fast, blitz   hosted model groups ("combos") served by the gateway
-#   pass          a hosted lane on a flat-rate subscription plan, when the
-#                 gateway has a combo of that name
 #
 # Every request goes through the gateway (9Router), so its usage page shows
 # all of them. The local lane only ever uses the model that is already
@@ -36,7 +34,7 @@ PROG=lanes
 
 ROUTER_URL=${LANES_ROUTER_URL:-http://127.0.0.1:20128}
 LMSTUDIO_URL=${LANES_LMSTUDIO_URL:-http://127.0.0.1:8090}
-HOSTED_LANES=${LANES_HOSTED:-fast blitz pass}
+HOSTED_LANES=${LANES_HOSTED:-fast blitz}
 LOCAL_PREFIX=${LANES_LOCAL_PREFIX:-local/}
 # Which loaded model the local lane uses. Only needed when LM Studio has more
 # than one loaded: the lane never guesses between them.
@@ -107,8 +105,6 @@ Usage:
   $PROG ask <lane> [options] [--] [instruction ...]
       Send one bounded prompt to a lane and print the answer on stdout.
       Lanes: local, $HOSTED_LANES
-      (pass: a hosted lane on a flat-rate subscription plan, when the gateway
-      has a combo of that name)
 
 Options for ask:
   --file PATH        add a text file as material (repeatable)
@@ -134,7 +130,7 @@ Environment:
   LANES_ROUTER_URL         default http://127.0.0.1:20128
   LANES_LMSTUDIO_URL       default http://127.0.0.1:8090. The default port of
                            LM Studio itself is 1234: set this where it is used
-  LANES_HOSTED             hosted lane names, default "fast blitz pass"
+  LANES_HOSTED             hosted lane names, default "fast blitz"
   LANES_LOCAL_PREFIX       what the gateway puts before a local model id,
                            default "local/"
   LANES_LOCAL_MODEL        the LM Studio id of the loaded model the local lane

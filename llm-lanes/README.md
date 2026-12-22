@@ -22,10 +22,9 @@ scripts/lanes ask fast --non-sensitive --file README.md "Summarise this in five 
 - `lanes ask <lane>` sends one prompt and prints the answer. It refuses,
   before sending, a prompt that does not fit the lane, a hosted lane without
   `--non-sensitive`, and text that looks like a credential.
-- The hosted lanes are `fast`, `blitz` and `pass` by default (set
-  `LANES_HOSTED` to change that). `pass` is a hosted lane on a flat-rate
-  subscription plan, when the gateway has a combo of that name; without
-  one, `lanes check` shows it as not ready and the other lanes still work.
+- The hosted lanes are `fast` and `blitz` by default (set `LANES_HOSTED`
+  to change that). A lane named there that the gateway does not list shows
+  as not ready in `lanes check`, and the other lanes still work.
 - `--no-think` (local lane only) asks a Qwen3 model to skip its thinking
   step: much faster, a little less careful with counts. The local answer
   limit is 2048 tokens by default, 1024 with `--no-think`.
