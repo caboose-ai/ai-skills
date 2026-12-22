@@ -20,9 +20,12 @@ it before you use it, and you stay responsible for what you hand over.
 | `local` | the one model LM Studio has loaded on the GPU | private or internal text; small, bounded jobs whose answer has a shape you can check (labels, fields) | tool use, long inputs, exact summaries, anything that needs a second model loaded |
 | `fast`, `blitz` | hosted model groups ("combos") on the gateway | bulk chores and summaries of material that is already public or made up | private code, personal data, internal names and addresses, credentials, anything that needs tools |
 
-Every lane is reached through the gateway (9Router, `127.0.0.1:20128` by
-default), so its usage page shows all requests in one place. The gateway
-refuses requests without a key.
+The hosted lanes are reached through the gateway (9Router,
+`127.0.0.1:20128` by default), which refuses requests without a key. The
+`local` lane goes straight to LM Studio (`LANES_LMSTUDIO_URL`) with no key,
+because the gateway drops the field that switches thinking off and adds about
+2,000 prompt tokens to each local request. Local requests therefore do not
+show on the gateway's usage page.
 
 ## Rules
 
@@ -62,8 +65,8 @@ the environment can send the key somewhere else.
 lanes check                     # health of both services, which lanes are ready
 lanes check --json              # the same as JSON, for before and after diffs
 
-lanes ask local --no-think --file tickets.txt "Label each line bug, billing, feature or other. One label per line."
-lanes ask local --file status.json "Say how many apps are up out of the total, in one sentence."   # thinking on
+lanes ask local --file tickets.txt "Label each line bug, billing, feature or other. One label per line."
+lanes ask local --file status.json "Say how many apps are up out of the total, in one sentence." --think   # thinking on
 git log --oneline -50 | lanes ask local --stdin "Group these commits by theme."
 lanes ask fast --non-sensitive --file README.md "Summarise this in five bullet points."
 lanes ask local --dry-run --file big.log "Find the first error."   # does it fit?
@@ -85,16 +88,20 @@ input alone is not a request: give the task as the instruction, or in
 
 ### Thinking on or off (local lane)
 
-The local model (qwen3-14b) thinks before it answers. That makes it
-accurate but slow (10 to 25 s a job), and thinking needs answer room: the
-local default limit is 2048 tokens. `--no-think` adds Qwen's switch
-(`/no_think`) after the task, so the model answers at once (2 to 7 s) with a
-default limit of 1024. On hosted lanes `--no-think` is refused.
+Thinking is off by default on the local lane: the request carries
+`"reasoning_effort": "none"` and the default answer limit is 1024 tokens.
+`--think` leaves the field out, so the model thinks first (slower, more
+careful) and the default limit is 2048 tokens. `--think` is refused on hosted
+lanes. `--no-think` is still accepted so old callers do not break: it adds
+Qwen's `/no_think` text only when the loaded model's id contains `qwen`, and
+changes nothing for other models. `lanes ask --json` shows
+`reasoning_tokens` (the count the server reports, or `null`). The older
+timings below were measured with qwen3-14b.
 
 | Job | Mode |
 |---|---|
-| Sort into labels, pull fields into JSON, plain summaries | `--no-think` |
-| Anything that counts, adds up, compares or checks facts (status reports, totals) | thinking on (the default) |
+| Sort into labels, pull fields into JSON, plain summaries | thinking off (the default) |
+| Anything that counts, adds up, compares or checks facts (status reports, totals) | `--think` |
 
 With thinking off, qwen3-14b miscounted "8 of 9 apps up" as "one of eight";
 with thinking on it got it right.
@@ -145,7 +152,7 @@ gateway). `lanes help` lists every setting.
   per kind of work, not a default.
 - **Reasoning models can return nothing.** They may spend the whole answer
   limit on thinking. The helper reports "no answer text": raise
-  `--max-tokens`, or pass `--no-think` on the local lane. qwen3.5-9b
+  `--max-tokens`, or leave out `--think` on the local lane. qwen3.5-9b
   ignores `/no_think` and keeps thinking.
 - **The local lane is text in, text out.** qwen3-14b can call a tool in a
   single test request, but the helper sends no tools and a local agent has

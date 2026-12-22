@@ -11,9 +11,11 @@
 #   local         the model LM Studio has loaded on this machine's GPU
 #   fast, blitz   hosted model groups ("combos") served by the gateway
 #
-# Every request goes through the gateway (9Router), so its usage page shows
-# all of them. The local lane only ever uses the model that is already
-# loaded: this script never loads, unloads or configures anything.
+# Hosted lanes go through the gateway (9Router), so its usage page shows them.
+# The local lane goes straight to LM Studio: the gateway drops the fields that
+# switch a model's thinking off and adds about 2,000 prompt tokens to each
+# local request. It only ever uses the model that is already loaded: this
+# script never loads, unloads or configures anything.
 #
 # Needs bash, curl and jq (1.6 or newer).
 #
@@ -29,7 +31,7 @@ set +x +v
 set -u
 set -o pipefail
 
-VERSION=0.2.2
+VERSION=0.3.0
 PROG=lanes
 
 ROUTER_URL=${LANES_ROUTER_URL:-http://127.0.0.1:20128}
@@ -53,11 +55,13 @@ LMSTUDIO_URL=${LMSTUDIO_URL%/}
 # the disk.
 MAX_INPUT_BYTES=${LANES_MAX_INPUT_BYTES:-8388608}
 
-# A reasoning model (qwen3) thinks before it answers and needs the room;
-# with --no-think the answer alone fits in the smaller limit.
-LOCAL_MAX_TOKENS=2048
-LOCAL_NO_THINK_MAX_TOKENS=1024
+# The local lane switches thinking off by default (reasoning_effort "none"),
+# so the answer alone fits in the smaller limit. With --think the model
+# thinks first and needs the room.
+LOCAL_MAX_TOKENS=1024
+LOCAL_THINK_MAX_TOKENS=2048
 # Qwen's documented soft switch: it skips the thinking step for this turn.
+# It is only added when the loaded model is a Qwen model.
 NO_THINK_SWITCH=/no_think
 HOSTED_MAX_TOKENS=4096
 DEFAULT_TEMPERATURE=0.2
@@ -111,11 +115,14 @@ Options for ask:
   --stdin            add standard input as material
   --system TEXT      system message
   --max-tokens N     limit on the answer (default: local $LOCAL_MAX_TOKENS, or
-                     $LOCAL_NO_THINK_MAX_TOKENS with --no-think; hosted $HOSTED_MAX_TOKENS)
-  --no-think         local lane only: ask the model to answer without its
-                     thinking step (adds $NO_THINK_SWITCH). Faster; use it for
-                     sorting, extraction and plain summaries, not for jobs
-                     that count, compare or check facts
+                     $LOCAL_THINK_MAX_TOKENS with --think; hosted $HOSTED_MAX_TOKENS)
+  --think            local lane only: let the model think before it answers.
+                     Without it the request carries "reasoning_effort":
+                     "none", so thinking is off. Use --think for jobs that
+                     count, compare or check facts
+  --no-think         accepted for old callers: thinking is already off by
+                     default. Adds $NO_THINK_SWITCH only when the loaded
+                     model's id contains "qwen"
   --temperature T    0 to 2 (default $DEFAULT_TEMPERATURE), or the word "default" to
                      send none and let the lane decide
   --timeout SEC      give up after this long (default $DEFAULT_TIMEOUT)
@@ -127,12 +134,13 @@ Options for ask:
 Environment:
   NINEROUTER_API_KEY       gateway key (or NINEROUTER_API_KEY_FILE: a file
                            holding it on the first line). Never printed.
-  LANES_ROUTER_URL         default http://127.0.0.1:20128
-  LANES_LMSTUDIO_URL       default http://127.0.0.1:8090. The default port of
-                           LM Studio itself is 1234: set this where it is used
+  LANES_ROUTER_URL         default http://127.0.0.1:20128 (hosted lanes)
+  LANES_LMSTUDIO_URL       default http://127.0.0.1:8090 (the local lane goes
+                           here, with no key). The default port of LM Studio
+                           itself is 1234: set this where it is used
   LANES_HOSTED             hosted lane names, default "fast blitz"
   LANES_LOCAL_PREFIX       what the gateway puts before a local model id,
-                           default "local/"
+                           default "local/" (used by check)
   LANES_LOCAL_MODEL        the LM Studio id of the loaded model the local lane
                            uses. Needed only when more than one is loaded
   LANES_BYTES_PER_TOKEN    size estimate, default 3 (errs on the large side)
@@ -255,10 +263,11 @@ key_header() {
   printf 'header = "Authorization: Bearer %s"\n' "$1"
 }
 
+# With a fifth argument "nokey" no Authorization header is sent (LM Studio).
 post_json() {
   local out direct=()
   if is_loopback_url "$1"; then direct=(--noproxy '*'); fi
-  out=$(key_header |
+  out=$( { if [ "${5:-}" = nokey ]; then :; else key_header; fi; } |
     curl -q -sS --config - "${direct[@]}" -o "$3" -w '%{http_code} %{time_total}' \
       --connect-timeout 5 --max-time "$4" \
       -H 'Content-Type: application/json' --data-binary "@$2" "$1" 2>"$TMP/curl.err") || true
@@ -334,6 +343,14 @@ build_report() {
           lanes: (
             [{
               name: "local", kind: "local", model: $gid,
+              lm_model: (if $m == null then null else $m.id end),
+              direct_why: ([
+                [($l_up | not), "LM Studio did not answer"],
+                [(($loaded | length) == 0), "no model is loaded in LM Studio"],
+                [($chosen and $m == null), "LANES_LOCAL_MODEL names \($want), which is not loaded in LM Studio (loaded: \($loaded_ids))"],
+                [($m == null), "LM Studio has \($loaded | length) models loaded (\($loaded_ids)); set LANES_LOCAL_MODEL to the one to use"],
+                [((($m // {}).loaded_context_length // 0) <= 0), "LM Studio reports no context size for the loaded model"]
+              ] | first_true),
               context: (if $m == null then null else ($m.loaded_context_length // null) end),
               gateway_context: ($g | ctx),
               why: ([
@@ -429,7 +446,7 @@ scan_for_secrets() {
 
 cmd_ask() {
   local lane='' system='' max_tokens='' temperature=$DEFAULT_TEMPERATURE timeout=$DEFAULT_TIMEOUT
-  local nonsensitive=false json=false dry=false use_stdin=false no_think=false
+  local nonsensitive=false json=false dry=false use_stdin=false no_think=false think=false
   local instruction='' nfiles=0 f label what
   local files=()
 
@@ -471,6 +488,7 @@ cmd_ask() {
         ;;
       --non-sensitive) nonsensitive=true ;;
       --no-think) no_think=true ;;
+      --think) think=true ;;
       --json) json=true ;;
       --dry-run) dry=true ;;
       -h | --help) usage; exit 0 ;;
@@ -499,11 +517,17 @@ cmd_ask() {
   if $no_think && [ "$kind" != local ]; then
     usage_error "--no-think is for the local lane only: hosted lanes do not use that switch"
   fi
+  if $think && [ "$kind" != local ]; then
+    usage_error "--think is for the local lane only: hosted lanes do not use that switch"
+  fi
+  if $think && $no_think; then
+    usage_error "--think and --no-think cannot be used together"
+  fi
   if [ -z "$max_tokens" ]; then
     if [ "$kind" = hosted ]; then
       max_tokens=$HOSTED_MAX_TOKENS
-    elif $no_think; then
-      max_tokens=$LOCAL_NO_THINK_MAX_TOKENS
+    elif $think; then
+      max_tokens=$LOCAL_THINK_MAX_TOKENS
     else
       max_tokens=$LOCAL_MAX_TOKENS
     fi
@@ -540,8 +564,11 @@ cmd_ask() {
     refuse "lane '$lane' is a hosted model outside this machine. Pass --non-sensitive to confirm that nothing in the prompt is private, personal or secret, or use the local lane."
   fi
 
-  key_safe_url "$ROUTER_URL" ||
-    refuse "the gateway URL $ROUTER_URL is plain http to another machine (or holds user info), so the key would cross the network unencrypted. Use https or a loopback address in LANES_ROUTER_URL."
+  # Only hosted requests carry the gateway key.
+  if [ "$kind" = hosted ]; then
+    key_safe_url "$ROUTER_URL" ||
+      refuse "the gateway URL $ROUTER_URL is plain http to another machine (or holds user info), so the key would cross the network unencrypted. Use https or a loopback address in LANES_ROUTER_URL."
+  fi
 
   make_tmp
 
@@ -554,14 +581,8 @@ cmd_ask() {
     printf '%s\n' "$instruction" >>"$TMP/user.txt"
     scan_for_secrets "$TMP/user.txt" "the instruction"
   fi
-  # The switch goes right after the task, wherever the task is.
-  if $no_think; then
-    if [ -n "$instruction" ]; then
-      printf '%s\n' "$instruction $NO_THINK_SWITCH" >"$TMP/user.txt"
-    else
-      printf '%s' "$system $NO_THINK_SWITCH" >"$TMP/system.txt"
-    fi
-  fi
+  # The /no_think switch is added further down, once the loaded model is
+  # known: only a Qwen model understands it.
   local size total=0
   if $use_stdin; then
     # Take one byte more than the cap at most: enough to know it is too much.
@@ -610,6 +631,18 @@ cmd_ask() {
   model=$(jq -r '.model // empty' <<<"$entry")
   context=$(jq -r '.context // empty' <<<"$entry")
   why=$(jq -r '.why // empty' <<<"$entry")
+  local lm_model='' request_model url use_key=true
+  if [ "$kind" = local ]; then
+    # The local lane never touches the gateway: only LM Studio has to be ready.
+    why=$(jq -r '.direct_why // empty' <<<"$entry")
+    lm_model=$(jq -r '.lm_model // empty' <<<"$entry")
+    request_model=$lm_model
+    url=$LMSTUDIO_URL/v1/chat/completions
+    use_key=false
+  else
+    request_model=$model
+    url=$ROUTER_URL/v1/chat/completions
+  fi
   case $why in
     '' | 'no gateway key') ;;
     *'did not answer')
@@ -621,6 +654,31 @@ cmd_ask() {
     *) refuse "lane '$lane' is not ready: $why" ;;
   esac
   is_uint "$context" || die "lane '$lane' reported an unusable context size"
+  if [ "$kind" = local ]; then
+    [ -n "$lm_model" ] || die "lane '$lane' reported no loaded model"
+    model=$lm_model
+  fi
+
+  # The switch goes right after the task, wherever the task is. Only a Qwen
+  # model understands it: for any other model the text would be noise.
+  local qwen=false lower_model
+  lower_model=$(printf '%s' "$request_model" | tr '[:upper:]' '[:lower:]')
+  case $lower_model in *qwen*) qwen=true ;; esac
+  if $no_think && $qwen && [ "$kind" = local ]; then
+    if [ -n "$instruction" ]; then
+      local ilines
+      ilines=$(printf '%s\n' "$instruction" | wc -l)
+      {
+        printf '%s\n' "$instruction $NO_THINK_SWITCH"
+        tail -n +$((ilines + 1)) "$TMP/user.txt"
+      } >"$TMP/user.new" && mv "$TMP/user.new" "$TMP/user.txt"
+    else
+      printf '%s' "$(cat "$TMP/system.txt") $NO_THINK_SWITCH" >"$TMP/system.txt"
+    fi
+  fi
+  # Only the local lane carries the field, and --think leaves it out.
+  local effort=
+  if [ "$kind" = local ] && ! $think; then effort=none; fi
 
   local bytes est budget
   bytes=$(($(wc -c <"$TMP/user.txt") + $(wc -c <"$TMP/system.txt")))
@@ -638,15 +696,17 @@ cmd_ask() {
       --argjson budget "$budget" --argjson est "$est" --argjson bytes "$bytes" \
       --argjson max_tokens "$max_tokens" --argjson margin "$margin" \
       --argjson key_set "$([ -n "$KEY" ] && echo true || echo false)" \
+      --arg url "$url" --arg effort "$effort" \
       '{dry_run: true, lane: $lane, model: $model, context: $context, prompt_budget_tokens: $budget,
         estimated_prompt_tokens: $est, prompt_bytes: $bytes, max_tokens: $max_tokens, margin_tokens: $margin,
-        fits: true, key_set: $key_set}'
+        fits: true, key_set: $key_set, endpoint: $url,
+        reasoning_effort: (if $effort == "" then null else $effort end)}'
     exit 0
   fi
 
-  [ -n "$KEY" ] || refuse "no gateway key. Set NINEROUTER_API_KEY (or NINEROUTER_API_KEY_FILE) through your secret store; never paste the key into a prompt or a chat."
+  if $use_key && [ -z "$KEY" ]; then refuse "no gateway key. Set NINEROUTER_API_KEY (or NINEROUTER_API_KEY_FILE) through your secret store; never paste the key into a prompt or a chat."; fi
 
-  jq -n --arg model "$model" --rawfile system "$TMP/system.txt" --rawfile user "$TMP/user.txt" \
+  jq -n --arg model "$request_model" --arg effort "$effort" --rawfile system "$TMP/system.txt" --rawfile user "$TMP/user.txt" \
     --argjson max_tokens "$max_tokens" --argjson temperature "$temperature" '
     {
       model: $model,
@@ -654,18 +714,19 @@ cmd_ask() {
         + [{role: "user", content: $user}]),
       max_tokens: $max_tokens,
       stream: false
-    } + (if $temperature == null then {} else {temperature: $temperature} end)' >"$TMP/body.json" || die "could not build the request"
+    } + (if $temperature == null then {} else {temperature: $temperature} end)
+      + (if $effort == "" then {} else {reasoning_effort: $effort} end)' >"$TMP/body.json" || die "could not build the request"
 
   local result code seconds
-  result=$(post_json "$ROUTER_URL/v1/chat/completions" "$TMP/body.json" "$TMP/answer.json" "$timeout")
+  result=$(post_json "$url" "$TMP/body.json" "$TMP/answer.json" "$timeout" "$($use_key || echo nokey)")
   code=${result%% *}
   seconds=${result#* }
 
   if [ "$code" = 000 ]; then
-    die "the gateway at $ROUTER_URL did not answer within $timeout seconds ($(head -c 200 "$TMP/curl.err" 2>/dev/null | tr -d '\n'))"
+    die "$(if $use_key; then echo "the gateway at $ROUTER_URL"; else echo "LM Studio at $LMSTUDIO_URL"; fi) did not answer within $timeout seconds ($(head -c 200 "$TMP/curl.err" 2>/dev/null | tr -d '\n'))"
   fi
   if ! jq -e 'type == "object"' "$TMP/answer.json" >/dev/null 2>&1; then
-    die "the gateway answered HTTP $code with something that is not JSON"
+    die "the server answered HTTP $code with something that is not JSON"
   fi
   # One upstream provider wraps a plain reply as {"data": {...}, "success": true}.
   # When the top level has no choices and .data is an object that has them,
@@ -676,7 +737,7 @@ cmd_ask() {
       || die "could not read the wrapped answer"
   fi
   if [ "$code" != 200 ] || [ "$(jq -r 'has("choices")' "$TMP/answer.json")" != true ]; then
-    die "the gateway answered HTTP $code: $(jq -r '(.error.message? // .error? // .message? // .data.error.message? // .data.error? // "no error text") | tostring | .[0:300]' "$TMP/answer.json")"
+    die "the server answered HTTP $code: $(jq -r '(.error.message? // .error? // .message? // .data.error.message? // .data.error? // "no error text") | tostring | .[0:300]' "$TMP/answer.json")"
   fi
 
   jq -r '.choices[0].message.content
@@ -688,7 +749,7 @@ cmd_ask() {
   completion_tokens=$(jq -r '.usage.completion_tokens // "?"' "$TMP/answer.json")
 
   if ! grep -q '[^[:space:]]' "$TMP/content.txt"; then
-    die "lane '$lane' returned no answer text (finish: $finish, $completion_tokens answer tokens). A reasoning model can spend the whole limit on thinking: raise --max-tokens$([ "$kind" = local ] && ! $no_think && printf ', or pass --no-think')."
+    die "lane '$lane' returned no answer text (finish: $finish, $completion_tokens answer tokens). A reasoning model can spend the whole limit on thinking: raise --max-tokens$([ "$kind" = local ] && $think && printf ', or leave out --think')."
   fi
 
   if $json; then
@@ -699,6 +760,7 @@ cmd_ask() {
         lane: $lane, model: $model, served_by: ($answer[0].model // null),
         content: ($content | sub("\n$"; "")),
         finish_reason: $finish, usage: ($answer[0].usage // null),
+        reasoning_tokens: ($answer[0].usage.completion_tokens_details.reasoning_tokens? // null),
         estimated_prompt_tokens: $est, context: $context,
         seconds: ($seconds | tonumber? // null)
       }'
