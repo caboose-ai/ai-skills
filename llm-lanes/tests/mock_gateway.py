@@ -15,6 +15,7 @@ A path prefix selects a scenario, so one server can play several states:
   /ghost/api/v0/models    LM Studio with a model the gateway does not list
   /noctx/api/v0/models    LM Studio with a loaded model and no context size
   /two/api/v0/models      LM Studio with models m1 and m2 both loaded
+  /qwen/api/v0/models     LM Studio with model Qwen3-8B loaded (context 4096)
   /v1/models              gateway with combos fast, blitz, pass and local
   /nopass/v1/models       gateway with combos fast, blitz and local (no pass)
   /nolanes/v1/models      gateway that lists no combos
@@ -26,10 +27,12 @@ whether it carried any Authorization header and the right key. GETs are kept
 apart so that LOGFILE still counts prompts only. MOCK_HOST sets the address
 to listen on, default 127.0.0.1.
 
+LM Studio chat requests need no key; a request for the gateway does.
 A marker word in the prompt selects the answer of POST /v1/chat/completions:
 MOCK_LENGTH, MOCK_EMPTY, MOCK_500, MOCK_NOTJSON, MOCK_PARTS, MOCK_SLOW,
 MOCK_BIGPROMPT, MOCK_WRAPPED (reply wrapped in {"data": ..., "success": true}),
-MOCK_WRAPPED_ERR (wrapped error, no choices inside). Anything else gets a normal answer.
+MOCK_WRAPPED_ERR (wrapped error, no choices inside),
+MOCK_REASONING / MOCK_REASONING_BIG (usage carries completion_tokens_details). Anything else gets a normal answer.
 """
 import json
 import os
@@ -53,6 +56,7 @@ def router_models(with_combos=True, with_pass=True):
         data.append({"id": "pass", "object": "model", "owned_by": "combo", "context_length": 32000})
     data += [
         {"id": "local/m1", "object": "model", "owned_by": "local", "context_length": 1000000},
+        {"id": "local/Qwen3-8B", "object": "model", "owned_by": "local", "context_length": 1000000},
         {"id": "local/m2", "object": "model", "owned_by": "local", "context_length": 262144},
         {"id": "oc/x-free", "object": "model", "owned_by": "oc", "context_length": 200000},
     ]
@@ -72,6 +76,8 @@ def lm_models(scenario):
         m1 = dict(m1, id="m9")
     elif scenario == "noctx":
         del m1["loaded_context_length"]
+    elif scenario == "qwen":
+        m1 = dict(m1, id="Qwen3-8B")
     elif scenario == "two":
         m2 = dict(m2, state="loaded", loaded_context_length=8192)
     return {"object": "list", "data": [emb, m1, m2]}
@@ -138,11 +144,16 @@ class Handler(BaseHTTPRequestHandler):
                                   "ambient": self.headers.get("X-Lanes-Ambient") is not None}) + "\n")
         if self.scenario("/v1/chat/completions") is None:
             return self.send_json(404, {"error": {"message": "not found"}})
-        if not auth_ok:
-            return self.send_json(401, {"error": {"message": "Missing API key",
-                                                  "type": "authentication_error"}})
         if body is None:
             return self.send_json(400, {"error": {"message": "bad json"}})
+        # LM Studio takes no key; the gateway does. A request is for the
+        # gateway when its model is a combo ("fast", "blitz", "pass") or has
+        # the gateway's local prefix; anything else is an LM Studio model id.
+        model = str(body.get("model"))
+        for_gateway = model in ("fast", "blitz", "pass", "local") or model.startswith("local/")
+        if (for_gateway or self.path.startswith("/keyed/")) and not auth_ok:
+            return self.send_json(401, {"error": {"message": "Missing API key",
+                                                  "type": "authentication_error"}})
         user = ""
         for m in body.get("messages", []):
             if m.get("role") == "user":
@@ -164,6 +175,10 @@ class Handler(BaseHTTPRequestHandler):
             content = [{"type": "text", "text": "part one, "}, {"type": "text", "text": "part two"}]
         if "MOCK_BIGPROMPT" in user:
             prompt_tokens = 999999
+        if "MOCK_REASONING" in user:
+            details = {"reasoning_tokens": 3 if "MOCK_REASONING_BIG" in user else 0}
+        else:
+            details = None
         if "MOCK_WRAPPED_ERR" in user:
             return self.send_json(200, {"data": {"error": {"message": "wrapped upstream failure"}},
                                         "success": False})
@@ -174,6 +189,8 @@ class Handler(BaseHTTPRequestHandler):
             "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 5,
                       "total_tokens": prompt_tokens + 5},
         }
+        if details is not None:
+            reply["usage"]["completion_tokens_details"] = details
         if "MOCK_WRAPPED" in user:
             reply = {"data": reply, "success": True, "object": "chat.completion", "created": 1797225677}
         self.send_json(200, reply)

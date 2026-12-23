@@ -25,9 +25,19 @@ scripts/lanes ask fast --non-sensitive --file README.md "Summarise this in five 
 - The hosted lanes are `fast` and `blitz` by default (set `LANES_HOSTED`
   to change that). A lane named there that the gateway does not list shows
   as not ready in `lanes check`, and the other lanes still work.
-- `--no-think` (local lane only) asks a Qwen3 model to skip its thinking
-  step: much faster, a little less careful with counts. The local answer
-  limit is 2048 tokens by default, 1024 with `--no-think`.
+- The local lane goes straight to LM Studio (`LANES_LMSTUDIO_URL`), with the
+  LM Studio model id and no gateway key. The gateway drops the fields that
+  switch thinking off and adds about 2,000 prompt tokens to each local
+  request. Hosted lanes (`fast`, `blitz`) still go through the gateway.
+- Thinking is off by default on the local lane: the request carries
+  `"reasoning_effort": "none"` (Gemma 4 then uses 0 reasoning tokens).
+  `--think` (local lane only, refused on hosted lanes) leaves the field out
+  so the model thinks first: slower, better at counting and comparing. The
+  local answer limit is 1024 tokens by default, 2048 with `--think`.
+- `--no-think` is still accepted so old callers work. It adds Qwen's
+  `/no_think` text only when the loaded model's id contains `qwen`.
+- `lanes ask --json` also gives `reasoning_tokens` (from
+  `usage.completion_tokens_details.reasoning_tokens`, or `null`).
 - The local lane only uses the model that is already loaded. The helper
   never loads, unloads or configures a model. When more than one is loaded,
   `LANES_LOCAL_MODEL` names the one to use.

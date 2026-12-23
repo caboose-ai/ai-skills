@@ -208,17 +208,17 @@ t "check sends no prompt" sent 0
 echo "# ask local"
 lanes ask local Say hello
 t "ask local exits 0" rc_is 0
-t "ask local prints only the answer" out_is "mock answer from local/m1"
-t "ask local reports on stderr" err_has "local via local/m1"
-t "ask local sends the key" req_jq '.auth_ok == true'
-t "ask local names the loaded model" req_jq '.body.model == "local/m1"'
-t "ask local sends the defaults" req_jq '.body.stream == false and .body.max_tokens == 2048 and .body.temperature == 0.2'
+t "ask local prints only the answer" out_is "mock answer from m1"
+t "ask local reports on stderr" err_has "local via m1"
+t "ask local sends no key" req_jq '.auth_ok == false'
+t "ask local names the LM Studio model id, without the gateway prefix" req_jq '.body.model == "m1"'
+t "ask local sends the defaults" req_jq '.body.stream == false and .body.max_tokens == 1024 and .body.temperature == 0.2 and .body.reasoning_effort == "none"'
 t "ask local sends the instruction as the only message" req_jq '(.body.messages | length) == 1 and .body.messages[0].role == "user" and .body.messages[0].content == "Say hello\n"'
 t "ask does not print the key" err_lacks "$KEY"
 lanes ask local --system "Be brief" --max-tokens 50 --temperature 0 hi
 t "--system, --max-tokens and --temperature are sent" req_jq '.body.messages[0] == {role: "system", content: "Be brief"} and .body.max_tokens == 50 and .body.temperature == 0'
 lanes ask local --temperature default hi
-t "--temperature default sends no temperature" req_jq '(.body | has("temperature") | not) and .body.max_tokens == 2048 and .body.stream == false'
+t "--temperature default sends no temperature" req_jq '(.body | has("temperature") | not) and .body.max_tokens == 1024 and .body.stream == false'
 printf 'alpha\nbeta\n' >"$WORK/doc.txt"
 lanes ask local --file "$WORK/doc.txt" Summarise this
 t "--file exits 0" rc_is 0
@@ -246,9 +246,9 @@ lanes ask local --system "List the words." --file "$WORK/doc.txt"
 t "a task in --system is enough" rc_is 0
 t "the material then points at the system message" req_jq '.body.messages[0].role == "system" and (.body.messages[1].content | endswith("Now carry out the task given in the system message.\n"))'
 lanes LANES_LMSTUDIO_URL=$BASE/two LANES_LOCAL_MODEL=m2 ask local hi
-t "the chosen local model gets the request" req_jq '.body.model == "local/m2"'
+t "the chosen local model gets the request" req_jq '.body.model == "m2"'
 lanes ask local --json hi
-t "--json prints the answer and the counts" out_jq '.content == "mock answer from local/m1" and .lane == "local" and .model == "local/m1" and .served_by == "upstream/local/m1" and .usage.completion_tokens == 5 and .finish_reason == "stop" and .context == 4096'
+t "--json prints the answer and the counts" out_jq '.content == "mock answer from m1" and .lane == "local" and .model == "m1" and .served_by == "upstream/m1" and .reasoning_tokens == null and .usage.completion_tokens == 5 and .finish_reason == "stop" and .context == 4096'
 lanes ask local -- --not-an-option text
 t "-- ends the options" req_jq '.body.messages[0].content == "--not-an-option text\n"'
 lanes ask local MOCK_PARTS
@@ -256,50 +256,91 @@ t "an answer made of parts is joined" out_is "part one, part two"
 lanes NINEROUTER_API_KEY= NINEROUTER_API_KEY_FILE="$WORK/keyfile" ask local hi
 t "ask works with the key from a file" rc_is 0
 
-echo "# --no-think"
-n=$(requests)
+echo "# reasoning: off by default, --think leaves the field out, --no-think for Qwen only"
+QW=$BASE/qwen
+lanes ask local Say hello
+t "thinking is off by default" req_jq '.body.reasoning_effort == "none"'
+lanes ask local --think Say hello
+t "--think exits 0" rc_is 0
+t "--think leaves the reasoning_effort field out" req_jq '.body | has("reasoning_effort") | not'
+t "--think raises the answer limit to 2048" req_jq '.body.max_tokens == 2048'
+lanes ask local --think --max-tokens 300 hi
+t "--max-tokens still wins over the --think default" req_jq '.body.max_tokens == 300'
 lanes ask local --no-think Say hello
-t "--no-think exits 0" rc_is 0
-t "--no-think adds the switch after the instruction" req_jq '.body.messages[0].content == "Say hello /no_think\n"'
-t "--no-think keeps the smaller answer limit" req_jq '.body.max_tokens == 1024'
-lanes ask local --no-think --max-tokens 300 hi
-t "--max-tokens still wins over the --no-think default" req_jq '.body.max_tokens == 300'
-lanes ask local --no-think --file "$WORK/doc.txt" Summarise this
+t "--no-think is still accepted" rc_is 0
+t "--no-think adds no text for a model that is not Qwen" req_jq '.body.messages[0].content == "Say hello\n" and .body.reasoning_effort == "none"'
+t "--no-think keeps the 1024 limit" req_jq '.body.max_tokens == 1024'
+lanes LANES_LMSTUDIO_URL=$QW ask local --no-think Say hello
+t "--no-think with a Qwen model exits 0" rc_is 0
+t "--no-think adds the switch after the instruction for a Qwen id (any case)" req_jq '.body.model == "Qwen3-8B" and .body.messages[0].content == "Say hello /no_think\n"'
+lanes LANES_LMSTUDIO_URL=$QW ask local Say hello
+t "a Qwen model gets no switch without --no-think" req_jq '.body.messages[0].content == "Say hello\n"'
+lanes LANES_LMSTUDIO_URL=$QW ask local --no-think --file "$WORK/doc.txt" Summarise this
 t "with material the switch stays on the instruction line" req_jq '.body.messages[0].content | (startswith("Summarise this /no_think\n") and endswith("Now carry out the instruction given at the top.\n"))'
-t "the material itself is not changed" req_jq '.body.messages[0].content | contains("----- BEGIN doc.txt -----\nalpha\nbeta\n\n----- END doc.txt -----")'
-lanes ask local --no-think --system "List the words." --file "$WORK/doc.txt"
+lanes LANES_LMSTUDIO_URL=$QW ask local --no-think --system "List the words." --file "$WORK/doc.txt"
 t "with the task in --system the switch goes there" req_jq '.body.messages[0] == {role: "system", content: "List the words. /no_think"} and (.body.messages[1].content | contains("/no_think") | not)'
-lanes ask local hi
-t "without --no-think no switch is sent" req_jq '(.body.messages[0].content | contains("/no_think") | not) and .body.max_tokens == 2048'
-n=$(requests)
+lanes LANES_LMSTUDIO_URL=$QW ask local --no-think "$(printf 'line one\nline two')"
+t "a two-line instruction gets the switch at its end" req_jq '.body.messages[0].content == "line one\nline two /no_think\n"'
 lanes ask fast --non-sensitive --no-think hi
 t "--no-think on a hosted lane is a usage error" rc_is 2
 t "the error says it is for the local lane" err_has "--no-think is for the local lane only"
+n=$(requests)
 lanes ask blitz --non-sensitive --no-think --dry-run hi
 t "--no-think on blitz is refused too" rc_is 2
-t "nothing was sent for --no-think on a hosted lane" sent "$n"
-lanes ask local --no-think --dry-run "$(chars 7669)"
-t "--no-think leaves the old local room (2560 tokens with the switch)" out_jq '.fits == true and .prompt_budget_tokens == 2560 and .max_tokens == 1024'
-lanes ask local --no-think --dry-run "$(chars 7670)"
-t "the switch counts toward the size check" rc_is 3
+lanes ask fast --non-sensitive --think hi
+t "--think on a hosted lane is a usage error" rc_is 2
+t "the error says --think is for the local lane" err_has "--think is for the local lane only"
+lanes ask blitz --non-sensitive --think --dry-run hi
+t "--think on blitz is refused too" rc_is 2
+lanes ask local --think --no-think hi
+t "--think with --no-think is a usage error" rc_is 2
+t "nothing was sent for these refusals" sent "$n"
+lanes ask fast --non-sensitive hi
+t "a hosted request carries no reasoning_effort" req_jq '.body | has("reasoning_effort") | not'
+lanes LANES_LMSTUDIO_URL=$QW ask local --no-think --dry-run "$(chars 7669)"
+t "the switch counts toward the size check (it fits)" out_jq '.fits == true and .prompt_budget_tokens == 2560 and .max_tokens == 1024 and .reasoning_effort == "none"'
+lanes LANES_LMSTUDIO_URL=$QW ask local --no-think --dry-run "$(chars 7670)"
+t "the switch counts toward the size check (one more byte is refused)" rc_is 3
+lanes ask local --think --dry-run hi
+t "--dry-run shows no reasoning_effort with --think" out_jq '.reasoning_effort == null and .max_tokens == 2048'
+lanes ask local --json hi
+t "--json exposes reasoning_tokens (null when the server gave none)" out_jq 'has("reasoning_tokens") and .reasoning_tokens == null'
+lanes ask local --json MOCK_REASONING
+t "--json exposes the reasoning token count" out_jq '.reasoning_tokens == 0 and .usage.completion_tokens == 5 and .content == "mock answer from m1"'
+lanes ask local --json MOCK_REASONING_BIG
+t "--json passes on a non-zero reasoning count" out_jq '.reasoning_tokens == 3'
+
+echo "# routing: local goes to LM Studio, hosted to the gateway"
+LM=$BASE/lm
+lanes LANES_LMSTUDIO_URL=$LM ask local hi
+t "a local request goes to the LM Studio URL" req_jq '.path == "/lm/v1/chat/completions" and .auth_ok == false'
+lanes LANES_LMSTUDIO_URL=$LM ask fast --non-sensitive hi
+t "a hosted request goes to the gateway URL, with the key" req_jq '.path == "/v1/chat/completions" and .auth_ok == true'
+lanes LANES_LMSTUDIO_URL=$LM ask local hi
+t "the gateway key is not sent to LM Studio" req_jq '(.body.model == "m1") and .auth_ok == false'
+lanes LANES_ROUTER_URL=$DOWN ask local hi
+t "the local lane works while the gateway is down" rc_is 0
+lanes NINEROUTER_API_KEY= ask local hi
+t "the local lane needs no gateway key" rc_is 0
+
 lanes help
 t "help lists --no-think" out_has "--no-think"
-t "help gives both local defaults" out_has "default: local 2048, or"
+t "help gives both local defaults" out_has "default: local 1024, or"
 
-echo "# size limits (context 4096, 2048 for the answer, 512 spare: 1536 tokens, 4608 bytes)"
+echo "# size limits (context 4096, 1024 for the answer, 512 spare: 2560 tokens, 7680 bytes)"
 n=$(requests)
-lanes ask local "$(chars 4607)"
+lanes ask local "$(chars 7679)"
 t "a prompt of exactly the limit is sent" rc_is 0
 t "it was sent" sent $((n + 1))
-lanes ask local "$(chars 4608)"
+lanes ask local "$(chars 7681)"
 t "one byte more is refused" rc_is 3
-t "the refusal gives the limit" err_has "takes at most 1536"
+t "the refusal gives the limit" err_has "takes at most 2560"
 t "the refusal says nothing was sent" err_has "no request was sent"
 t "nothing was sent" sent $((n + 1))
-lanes ask local --dry-run "$(chars 4607)"
+lanes ask local --dry-run "$(chars 7679)"
 t "--dry-run exits 0 when it fits" rc_is 0
-t "--dry-run reports the estimate" out_jq '.fits == true and .estimated_prompt_tokens == 1536 and .prompt_budget_tokens == 1536 and .model == "local/m1"'
-lanes ask local --dry-run "$(chars 4608)"
+t "--dry-run reports the estimate" out_jq '.fits == true and .estimated_prompt_tokens == 2560 and .prompt_budget_tokens == 2560 and .model == "m1"'
+lanes ask local --dry-run "$(chars 7681)"
 t "--dry-run exits 3 when it does not fit" rc_is 3
 t "--dry-run sends nothing" sent $((n + 1))
 lanes ask local --max-tokens 4000 hi
@@ -359,7 +400,7 @@ lanes ask blitz --non-sensitive --max-tokens 60000 "$(chars 9899)"
 t "a hosted prompt that fits only 512 spare is refused" rc_is 3
 t "the hosted refusals sent nothing" sent "$n"
 lanes LANES_MARGIN_TOKENS=100 ask local --dry-run hi
-t "LANES_MARGIN_TOKENS still sets the local spare room" out_jq '.margin_tokens == 100 and .prompt_budget_tokens == (4096 - 2048 - 100)'
+t "LANES_MARGIN_TOKENS still sets the local spare room" out_jq '.margin_tokens == 100 and .prompt_budget_tokens == (4096 - 1024 - 100)'
 lanes LANES_MARGIN_TOKENS=100 ask fast --non-sensitive --dry-run hi
 t "a small LANES_MARGIN_TOKENS does not shrink the hosted spare room" out_jq '.margin_tokens == 1024'
 lanes LANES_MARGIN_TOKENS=2000 ask fast --non-sensitive --dry-run hi
@@ -412,42 +453,42 @@ lanes LANES_LMSTUDIO_URL=$BASE/none ask local hi
 t "local with nothing loaded is refused" rc_is 3
 t "the refusal says nothing is loaded" err_has "no model is loaded in LM Studio"
 lanes LANES_LMSTUDIO_URL=$BASE/ghost ask local hi
-t "local with a model the gateway does not list is refused" rc_is 3
-lanes LANES_ROUTER_URL=$DOWN ask local hi
-t "the gateway being down is a service error" rc_is 1
+t "local does not need the gateway to list the model" rc_is 0
+lanes LANES_ROUTER_URL=$DOWN ask fast --non-sensitive hi
+t "the gateway being down is a service error for a hosted lane" rc_is 1
 lanes LANES_ROUTER_URL=$BASE/nolanes ask fast --non-sensitive hi
 t "a combo the gateway does not list is refused" rc_is 3
-t "none of these sent anything" sent "$n"
+t "none of the refused ones sent anything" sent $((n + 1))
 
 echo "# key handling"
 n=$(requests)
-lanes NINEROUTER_API_KEY= ask local hi
+lanes NINEROUTER_API_KEY= ask fast --non-sensitive hi
 t "ask without a key is refused" rc_is 3
 t "the refusal names the variable" err_has "NINEROUTER_API_KEY"
 t "nothing was sent without a key" sent "$n"
 lanes NINEROUTER_API_KEY= ask local --dry-run hi
 t "--dry-run needs no key" rc_is 0
 t "--dry-run reports the missing key" out_jq '.key_set == false'
-lanes "NINEROUTER_API_KEY=has a space" ask local hi
+lanes "NINEROUTER_API_KEY=has a space" ask fast --non-sensitive hi
 t "a key with a space is ignored" rc_is 3
-lanes NINEROUTER_API_KEY=not-the-key ask local hi
+lanes NINEROUTER_API_KEY=not-the-key ask fast --non-sensitive hi
 t "a wrong key is a service error" rc_is 1
 t "the gateway's message is shown" err_has "HTTP 401: Missing API key"
 
 # The key must not cross a network unencrypted.
 n=$(requests)
-lanes LANES_ROUTER_URL=http://192.0.2.1:20128 ask local hi
+lanes LANES_ROUTER_URL=http://192.0.2.1:20128 ask fast --non-sensitive hi
 t "plain http to another machine is refused" rc_is 3
 t "the refusal says why" err_has "unencrypted"
-lanes LANES_ROUTER_URL=http://192.0.2.1:20128 ask local --dry-run hi
+lanes LANES_ROUTER_URL=http://192.0.2.1:20128 ask fast --non-sensitive --dry-run hi
 t "plain http to another machine is refused in a dry run too" rc_is 3
-lanes "LANES_ROUTER_URL=http://127.0.0.1:80@192.0.2.1:20128" ask local hi
+lanes "LANES_ROUTER_URL=http://127.0.0.1:80@192.0.2.1:20128" ask fast --non-sensitive hi
 t "a URL with user info is refused" rc_is 3
-lanes LANES_ROUTER_URL=http://127.0.0.1.example.test:20128 ask local hi
+lanes LANES_ROUTER_URL=http://127.0.0.1.example.test:20128 ask fast --non-sensitive hi
 t "a host name that only starts like a loopback address is refused" rc_is 3
-lanes LANES_ROUTER_URL=https://127.0.0.1:1 ask local hi
+lanes LANES_ROUTER_URL=https://127.0.0.1:1 ask fast --non-sensitive hi
 t "https passes the check (and then fails to connect)" rc_is 1
-lanes "LANES_ROUTER_URL=$(printf '%s' "$BASE" | sed 's/127.0.0.1/localhost/')" ask local hi
+lanes "LANES_ROUTER_URL=$(printf '%s' "$BASE" | sed 's/127.0.0.1/localhost/')" ask fast --non-sensitive hi
 t "http to localhost is accepted" rc_is 0
 t "the refused requests sent nothing" sent $((n + 1))
 
@@ -528,7 +569,7 @@ t "the report is complete" out_jq '.ok == true and .router.up == true and .route
 t "the model list request carried the key" [ "$(gets | jq -s '[.[] | select(.path == "/keyed/v1/models")] | length > 0 and all(.auth_ok)')" = true ]
 t "the version request carried the key" [ "$(gets | jq -s '[.[] | select(.path == "/keyed/api/version")] | length > 0 and all(.auth_ok)')" = true ]
 t "LM Studio was never sent any Authorization header" [ "$(gets | jq -s '[.[] | select(.path | endswith("/api/v0/models"))] | length > 0 and all(.auth_any | not)')" = true ]
-lanes LANES_ROUTER_URL=$BASE/keyed ask local hi
+lanes LANES_ROUTER_URL=$BASE/keyed ask fast --non-sensitive hi
 t "ask works against a gateway that requires the key" rc_is 0
 lanes LANES_ROUTER_URL=$BASE/keyed NINEROUTER_API_KEY= check
 t "check exits 1 when the gateway requires a key and none is set" rc_is 1
@@ -540,7 +581,7 @@ t "check exits 1 when the gateway refuses the key" rc_is 1
 t "the lanes say the key was refused" out_has "NOT READY: the gateway refused the key (HTTP 401)"
 t "check does not print the wrong key" out_lacks "not-the-key"
 n=$(requests)
-lanes LANES_ROUTER_URL=$BASE/keyed NINEROUTER_API_KEY=not-the-key ask local hi
+lanes LANES_ROUTER_URL=$BASE/keyed NINEROUTER_API_KEY=not-the-key ask fast --non-sensitive hi
 t "ask with a refused key is refused before sending" rc_is 3
 t "the refusal says the key was refused" err_has "the gateway refused the key"
 lanes LANES_ROUTER_URL=$BASE/keyed NINEROUTER_API_KEY=not-the-key ask fast --non-sensitive hi
@@ -592,15 +633,16 @@ echo "# answers"
 lanes ask local MOCK_LENGTH
 t "a cut-off answer exits 4" rc_is 4
 t "a cut-off answer is still printed" out_is "partial ans"
-t "a cut-off answer is flagged" err_has "cut off at --max-tokens 2048"
+t "a cut-off answer is flagged" err_has "cut off at --max-tokens 1024"
 lanes ask local MOCK_EMPTY
 t "an empty answer is an error" rc_is 1
 t "an empty answer is explained" err_has "returned no answer text"
-t "an empty local answer suggests --no-think" err_has "or pass --no-think"
-lanes ask local --no-think MOCK_EMPTY
-t "with --no-think it does not suggest --no-think again" err_lacks "pass --no-think"
+t "an empty local answer suggests raising --max-tokens" err_has "raise --max-tokens"
+t "an empty local answer without --think does not mention --think" err_lacks "--think"
+lanes ask local --think MOCK_EMPTY
+t "with --think it suggests leaving --think out" err_has "leave out --think"
 lanes ask fast --non-sensitive MOCK_EMPTY
-t "an empty hosted answer does not suggest --no-think" err_lacks "no-think"
+t "an empty hosted answer does not suggest --think" err_lacks "--think"
 lanes ask local MOCK_500
 t "a gateway error is an error" rc_is 1
 t "a gateway error shows the status and the message" err_has "HTTP 500: upstream exploded"
